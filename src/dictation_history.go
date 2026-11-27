@@ -389,6 +389,9 @@ func dictationTrailHTML(e dictationEntry, newest bool) string {
 		if f := formattedNote(e); f != "" {
 			notes = append(notes, f)
 		}
+		if caretFitChanged(e) {
+			notes = append(notes, caretFitNote)
+		}
 	}
 	if suggestion == "" && !modelEditKept(e) && refineNoteIsNews(e.RefineNote) {
 		notes = append(notes, e.RefineNote)
@@ -433,6 +436,17 @@ func formattedNote(e dictationEntry) string {
 	return "formatted as " + e.Profile + why
 }
 
+// caretFitNote names the last step: the text's first capital and final
+// punctuation made to agree with what is already around the caret.
+const caretFitNote = "fitted to the text at the cursor"
+
+// caretFitChanged reports whether fitting the text to the caret changed
+// more than the space before it (Text is recorded without that space).
+func caretFitChanged(e dictationEntry) bool {
+	refined := strings.TrimSpace(e.Refined)
+	return refined != "" && e.Text != "" && refined != e.Text
+}
+
 // modelEditKept reports whether the model changed the text and its answer
 // is what was typed. Refined is empty when no model step ran at all.
 func modelEditKept(e dictationEntry) bool {
@@ -443,9 +457,17 @@ func modelEditKept(e dictationEntry) bool {
 // refineNoteIsNews reports whether a refine note says something the person
 // would want told when no line shows the model's edit: a call that failed or
 // timed out (it explains a wait), a refusal with nothing to show. Not a
-// skip, and not "unchanged": a model that changed nothing is not news.
+// skip, and not a model that changed nothing: the clean-up's "unchanged by
+// the model", or a style's "written as Formal" when the rewrite it kept is
+// the text it was given (a rewrite that did change it is named on the
+// change line).
 func refineNoteIsNews(note string) bool {
-	return note != "" && !strings.HasPrefix(note, "skipped:") && !strings.HasPrefix(note, "unchanged by the model")
+	for _, quiet := range []string{"skipped:", "unchanged by the model", "written as "} {
+		if strings.HasPrefix(note, quiet) {
+			return false
+		}
+	}
+	return note != ""
 }
 
 // styleControlHTML is the style control on one recent dictation: the moment a
@@ -742,10 +764,14 @@ func editLineHTML(attr, label string, ops []editOp, after []string) string {
 // line for all of them, because the question is "what happened to my
 // words", not which step to ask.
 //
-// Nothing when only capitals or punctuation differ and no model edit was
-// kept: a chat profile drops the final full stop of nearly every dictation
-// in a terminal, and a line per dictation saying so teaches the eye to skip
-// the line. The trail's note ("formatted as chat") covers it in three words.
+// Nothing when only capitals or punctuation differ and the profile or the
+// caret fit did it: a chat profile drops the final full stop of nearly
+// every dictation in a terminal, and a line per dictation saying so teaches
+// the eye to skip the line. The trail's notes ("formatted as chat", "fitted
+// to the text at the cursor") cover those in a few words. A correction rule
+// or a kept model edit that only respelled a word ("github" to "GitHub") is
+// shown: those are choices about the words, and a note naming the step
+// without the word would be a claim with no evidence.
 func changeLineHTML(e dictationEntry) string {
 	from, to := strings.Fields(e.Heard), strings.Fields(e.Text)
 	if len(from) == 0 || len(to) == 0 {
@@ -754,11 +780,12 @@ func changeLineHTML(e dictationEntry) string {
 	ops := wordDiff(from, to)
 	words, respelled := editChanges(ops)
 	kept := modelEditKept(e)
-	if words == 0 && (respelled == 0 || !kept) {
+	corrected := strings.TrimSpace(e.Heard) != strings.TrimSpace(e.Repaired)
+	if words == 0 && (respelled == 0 || !(kept || corrected)) {
 		return ""
 	}
 	var by []string
-	if strings.TrimSpace(e.Heard) != strings.TrimSpace(e.Repaired) {
+	if corrected {
 		by = append(by, "your corrections")
 	}
 	if f := formattedNote(e); f != "" {
@@ -766,6 +793,9 @@ func changeLineHTML(e dictationEntry) string {
 	}
 	if kept {
 		by = append(by, modelCause(e.RefineNote))
+	}
+	if caretFitChanged(e) {
+		by = append(by, caretFitNote)
 	}
 	return editLineHTML("data-dictation-change", "changed from what was heard:", ops, by)
 }

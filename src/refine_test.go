@@ -108,7 +108,7 @@ func TestTrailNamesTheRefineOutcome(t *testing.T) {
 	if trail := dictationTrailHTML(e, true); !strings.Contains(trail, "cleaned up by the local model") || strings.Contains(trail, "1.2s") {
 		t.Errorf("trail: %q", trail)
 	}
-	for _, note := range []string{"skipped: too short to clean", "unchanged by the model (140ms)"} {
+	for _, note := range []string{"skipped: too short to clean", "unchanged by the model (140ms)", "written as Formal (140ms)"} {
 		e = typedAsHeard("Snap left.")
 		e.RefineNote = note
 		if trail := dictationTrailHTML(e, true); trail != "" {
@@ -374,6 +374,41 @@ func TestChangeLineLeavesRespelledWordsUnmarkedBesideRealChanges(t *testing.T) {
 	}
 	if strings.Count(line, "<del") != 2 || strings.Contains(line, "<ins") {
 		t.Errorf("a respelled word is marked: %s", line)
+	}
+}
+
+// A correction rule that only respelled a word is shown with the word, and
+// named: "github" to "GitHub" is a change to what was heard.
+func TestChangeLineShowsACorrectionThatOnlyRespelled(t *testing.T) {
+	e := dictationEntry{Heard: "open github.", Repaired: "open GitHub.", Shaped: "open GitHub.", Refined: "open GitHub.", Text: "open GitHub."}
+	trail := dictationTrailHTML(e, true)
+	for _, want := range []string{"changed from what was heard:", ">gith</del>", ">GitH</ins>ub.", "· your corrections<"} {
+		if !strings.Contains(trail, want) {
+			t.Errorf("missing %q in %s", want, trail)
+		}
+	}
+}
+
+// The caret fit lowering a capital or dropping a full stop is said in a few
+// words, without a line of marks; the space it adds is not a change.
+func TestTrailNamesACaretFitThatChangedTheText(t *testing.T) {
+	e := dictationEntry{Heard: "And then we ship.", Repaired: "And then we ship.", Shaped: "And then we ship.",
+		Refined: "And then we ship.", Text: "and then we ship"}
+	if trail := dictationTrailHTML(e, true); !strings.Contains(trail, caretFitNote) || strings.Contains(trail, "<del") {
+		t.Errorf("trail: %s", trail)
+	}
+	h := newTestHost()
+	resetDictationRing(h)
+	h.recordDictation(dictationEntry{Heard: "And then we ship.", Repaired: "And then we ship.", Shaped: "And then we ship.",
+		Refined: "And then we ship.", Text: " And then we ship."})
+	if trail := dictationTrailHTML(h.snapshotDictations()[0], true); trail != "" {
+		t.Errorf("a leading space is not a change: %s", trail)
+	}
+	// Beside a kept model edit it is one more cause on the change line.
+	e = dictationEntry{Heard: "And um then we ship.", Repaired: "And um then we ship.", Shaped: "And um then we ship.",
+		Refined: "And then we ship.", Proposed: "And then we ship.", Text: "and then we ship", RefineNote: "cleaned up by the local model (90ms)"}
+	if trail := dictationTrailHTML(e, true); !strings.Contains(trail, "· cleaned up by the local model · "+caretFitNote+"<") {
+		t.Errorf("trail: %s", trail)
 	}
 }
 
