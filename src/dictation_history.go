@@ -113,6 +113,9 @@ func (h *Host) recordDictation(e dictationEntry) {
 		h.dictationEntries = h.dictationEntries[len(h.dictationEntries)-dictationHistoryCap:]
 	}
 	h.dictationMu.Unlock()
+	// An open Settings page shows this list: redraw it, after the entry is
+	// in the ring, so the new dictation appears without a reload.
+	h.redrawSettings()
 }
 
 // snapshotDictations returns the ring newest-first.
@@ -185,7 +188,11 @@ func (h *Host) renderDictationHistoryHTML() string {
 		id := jsEscapeID(e.ID)
 		save := branchkit.MethodPost("dictation_correct", "{heard: $fixHeard, correct: $fixCorrect}")
 
-		fmt.Fprintf(&b, `<div style="padding:8px 10px;background:var(--scrim-2);border-radius:6px">`)
+		// The id lets a redraw match each row to itself: a new dictation is
+		// inserted above the others, which keep their elements, so a text
+		// selection or a half-typed correction in an older row survives.
+		fmt.Fprintf(&b, `<div id="dictation-%s" style="padding:8px 10px;background:var(--scrim-2);border-radius:6px">`,
+			html.EscapeString(e.ID))
 
 		// Normal reading: plain, selectable, so a lost dictation can be copied
 		// straight back out.

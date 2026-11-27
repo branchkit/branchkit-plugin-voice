@@ -14,5 +14,7 @@ func newTestHost() *Host {
 	// Mode writes land, as they would against a platform. The detached plugin
 	// would fail them and schedule a retry in every test that changes mode.
 	h.writeMode = func(string) error { return nil }
+	// No Settings page to redraw.
+	h.redrawSettings = func() {}
 	return h
 }

@@ -50,6 +50,40 @@ func TestDictationRingSkipsEmpty(t *testing.T) {
 	}
 }
 
+// A recorded dictation redraws the open Settings pages, and only once it is
+// in the ring: a redraw that ran first would draw the list without it.
+func TestRecordingADictationRedrawsSettings(t *testing.T) {
+	h := newTestHost()
+	resetDictationRing(h)
+	var seen []int
+	h.redrawSettings = func() { seen = append(seen, len(h.snapshotDictations())) }
+
+	h.recordDictation(typedAsHeard("   "))
+	if len(seen) != 0 {
+		t.Fatalf("nothing was recorded, so nothing should redraw; got %v", seen)
+	}
+	h.recordDictation(typedAsHeard("first"))
+	h.recordDictation(typedAsHeard("second"))
+	if len(seen) != 2 || seen[0] != 1 || seen[1] != 2 {
+		t.Fatalf("each dictation should redraw once, after it is recorded; ring sizes at redraw: %v", seen)
+	}
+}
+
+// Each row carries its entry's id, so a redraw matches rows to themselves
+// when a new dictation is inserted above them.
+func TestRecentRowsCarryTheirEntryID(t *testing.T) {
+	h := newTestHost()
+	resetDictationRing(h)
+	h.recordDictation(typedAsHeard("older"))
+	h.recordDictation(typedAsHeard("newer"))
+	out := h.renderDictationHistoryHTML()
+	for _, e := range h.snapshotDictations() {
+		if n := strings.Count(out, `<div id="dictation-`+e.ID+`"`); n != 1 {
+			t.Fatalf("row for %q should carry its id once, found %d", e.Text, n)
+		}
+	}
+}
+
 func TestDictationEntriesHaveDistinctIDs(t *testing.T) {
 	h := newTestHost()
 	resetDictationRing(h)

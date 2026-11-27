@@ -138,6 +138,11 @@ type Host struct {
 	modeRetryDelays []time.Duration
 	modeRetryAfter  func(d time.Duration, f func())
 
+	// redrawSettings asks the platform to redraw the open Settings pages
+	// (settings.refresh), without waiting for the answer. A seam tests
+	// replace.
+	redrawSettings func()
+
 	// Floating-panel bookkeeping.
 	floatableMu    sync.Mutex
 	floatableNames string // sorted, comma-joined snapshot of the last CONFIRMED push
@@ -226,6 +231,7 @@ func newHost(p *branchkit.Plugin) *Host {
 	h.speech = speech.New(p, func() bool { return h.config.Get().FixAllCaps },
 		func() bool { return h.config.Get().SpokenPunctuation })
 	h.writeMode = h.writeModeState
+	h.redrawSettings = func() { go h.plugin.SettingsRefresh() }
 	h.modeRetryDelays = defaultModeRetryDelays
 	h.modeRetryAfter = func(d time.Duration, f func()) { time.AfterFunc(d, f) }
 	h.hud = hud.New(p, h.renderHUD)
