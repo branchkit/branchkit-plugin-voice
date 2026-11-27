@@ -99,16 +99,27 @@ func TestRetypeSourcePrefersTheRefinedText(t *testing.T) {
 	}
 }
 
-// The panel says what the model did, and stays quiet when it was skipped.
+// The panel names the model as what changed the text, without the time it
+// took, and says nothing about a model that was skipped or changed nothing.
 func TestTrailNamesTheRefineOutcome(t *testing.T) {
-	e := dictationEntry{Heard: "Tuesday, no, Wednesday.", Text: "Wednesday.", RefineNote: "cleaned up by the local model (1.2s)"}
-	if trail := dictationTrailHTML(e, true); !strings.Contains(trail, "cleaned up by the local model") {
+	said := "Tuesday, no, Wednesday."
+	e := dictationEntry{Heard: said, Repaired: said, Shaped: said, Refined: "Wednesday.", Proposed: "Wednesday.",
+		Text: "Wednesday.", RefineNote: "cleaned up by the local model (1.2s)"}
+	if trail := dictationTrailHTML(e, true); !strings.Contains(trail, "cleaned up by the local model") || strings.Contains(trail, "1.2s") {
 		t.Errorf("trail: %q", trail)
 	}
-	e = typedAsHeard("Snap left.")
-	e.RefineNote = "skipped: too short to clean"
-	if trail := dictationTrailHTML(e, true); trail != "" {
-		t.Errorf("a skip needs no explanation: %q", trail)
+	for _, note := range []string{"skipped: too short to clean", "unchanged by the model (140ms)"} {
+		e = typedAsHeard("Snap left.")
+		e.RefineNote = note
+		if trail := dictationTrailHTML(e, true); trail != "" {
+			t.Errorf("%q needs no explanation: %q", note, trail)
+		}
+	}
+	// A call that failed explains a wait, so it is still said.
+	e = typedAsHeard("Let's meet on Wednesday.")
+	e.RefineNote = "not refined: call stages.request timed out after 8s"
+	if trail := dictationTrailHTML(e, true); !strings.Contains(trail, "not refined: ") {
+		t.Errorf("trail: %q", trail)
 	}
 }
 
@@ -209,16 +220,18 @@ func editKinds(ops []editOp) string {
 	return strings.Join(parts, "|")
 }
 
-// The word diff names what went and what came, removed before added, and
-// treats a changed comma or capital as a change.
+// The word diff names what went and what came, removed before added. A word
+// that only changed its capitals or punctuation stays one word, respelled.
 func TestWordDiff(t *testing.T) {
 	for _, tt := range []struct{ from, to, want string }{
 		{"Let's meet on Tuesday, no, Wednesday.", "Let's meet on Wednesday.", "=Let's meet on|-Tuesday, no,|=Wednesday."},
-		{"Why does it read it twice, though?", "Why does it actually read it twice?", "=Why does it|+actually|=read it|-twice, though?|+twice?"},
+		{"Why does it read it twice, though?", "Why does it actually read it twice?", "=Why does it|+actually|=read it|~twice, twice?|-though?"},
 		{"so we ship it", "we ship it", "-so|=we ship it"},
 		{"we ship it", "we ship it now", "=we ship it|+now"},
 		{"one two", "three four", "-one two|+three four"},
 		{"same words", "same words", "=same words"},
+		{"that we build.", "that we build", "=that we|~build. build"},
+		{"Wait, let's think.", "Let's think.", "-Wait,|~let's Let's|=think."},
 	} {
 		if got := editKinds(wordDiff(strings.Fields(tt.from), strings.Fields(tt.to))); got != tt.want {
 			t.Errorf("%q -> %q:\n got %s\nwant %s", tt.from, tt.to, got, tt.want)
@@ -237,72 +250,168 @@ func TestWordDiffPastItsBound(t *testing.T) {
 	}
 }
 
-// A kept edit shows the words the model removed, struck through, and the
-// trail does not repeat the whole sentence as "heard:" beside it.
-func TestModelEditShowsWhatAKeptEditRemoved(t *testing.T) {
+// A respelled word is marked only where its two spellings differ.
+func TestRespelledMarksOnlyTheDifference(t *testing.T) {
+	if got := respelledHTML("build.", "build"); !strings.HasPrefix(got, "build<del") || !strings.Contains(got, ">.</del>") || strings.Contains(got, "<ins") {
+		t.Errorf("dropped full stop: %s", got)
+	}
+	if got := respelledHTML("let's", "Let's"); !strings.Contains(got, ">l</del>") || !strings.Contains(got, ">L</ins>") || !strings.HasSuffix(got, "et&#39;s") {
+		t.Errorf("capital: %s", got)
+	}
+}
+
+// A kept edit is one line: the words the model removed, struck through in
+// place, and who removed them. The sentence is not shown a second time.
+func TestChangeLineShowsWhatAKeptEditRemoved(t *testing.T) {
 	said := "Let's meet on Tuesday, no, Wednesday."
 	e := dictationEntry{Heard: said, Repaired: said, Shaped: said,
 		Refined: "Let's meet on Wednesday.", Proposed: "Let's meet on Wednesday.", Text: "Let's meet on Wednesday.",
 		RefineNote: "cleaned up by the local model (640ms)"}
-	edit := modelEditHTML(e)
-	if !strings.Contains(edit, "model’s edit:") || !strings.Contains(edit, ">Tuesday, no,</del>") || strings.Contains(edit, "<ins") {
-		t.Errorf("edit: %s", edit)
+	trail := dictationTrailHTML(e, true)
+	for _, want := range []string{"changed from what was heard:", ">Let&#39;s meet on<", ">Tuesday, no,</del>", ">Wednesday.<", "· cleaned up by the local model<"} {
+		if !strings.Contains(trail, want) {
+			t.Errorf("missing %q in %s", want, trail)
+		}
 	}
-	if trail := dictationTrailHTML(e, true); strings.Contains(trail, "heard:") || !strings.Contains(trail, "cleaned up by the local model") {
-		t.Errorf("trail: %s", trail)
-	}
-	// A correction rule changed it too: the edit line no longer accounts for
-	// everything, so what was heard is still shown.
-	e.Heard = "Lets meet on Tuesday, no, Wednesday."
-	if trail := dictationTrailHTML(e, true); !strings.Contains(trail, "heard:") {
-		t.Errorf("trail after a correction: %s", trail)
+	for _, not := range []string{"heard: “", "640ms", "<ins", "not used"} {
+		if strings.Contains(trail, not) {
+			t.Errorf("%q in %s", not, trail)
+		}
 	}
 }
 
-// A refused edit shows what was refused, and says it was not typed.
-func TestModelEditShowsARefusedEdit(t *testing.T) {
+// Every step that changed words is named on the one line: here a correction
+// rule and the chat profile, with the model having changed nothing.
+func TestChangeLineNamesEachStepThatChangedIt(t *testing.T) {
+	e := dictationEntry{Heard: "Ask Clod about the Jason file.", Repaired: "Ask Claude about the JSON file.",
+		Shaped: "Ask Claude about the JSON file", Refined: "Ask Claude about the JSON file", Text: "Ask Claude about the JSON file",
+		Profile: "chat", ProfileFrom: "terminal", RefineNote: "unchanged by the model (140ms)"}
+	trail := dictationTrailHTML(e, true)
+	for _, want := range []string{">Clod</del>", ">Claude</ins>", ">Jason</del>", ">JSON</ins>", "· your corrections · formatted as chat (terminal app)<"} {
+		if !strings.Contains(trail, want) {
+			t.Errorf("missing %q in %s", want, trail)
+		}
+	}
+	if strings.Contains(trail, "model") || strings.Count(trail, "formatted as chat") != 1 {
+		t.Errorf("trail: %s", trail)
+	}
+}
+
+// The case that confused: a terminal dictation whose only change is the full
+// stop the chat profile drops, and a model edit that was refused. The trail
+// says three short things and does not repeat the sentence: no change line
+// (nothing but punctuation changed), the suggestion marked as not used with
+// the word it would have dropped, and the profile.
+func TestTrailForARefusedEditInAChatProfile(t *testing.T) {
+	heard := "I think I'm confused about what you're suggesting that we build."
+	shaped := "I think I'm confused about what you're suggesting that we build"
+	e := dictationEntry{Heard: heard, Repaired: heard, Shaped: shaped, Refined: shaped, Text: shaped,
+		Profile: "chat", ProfileFrom: "terminal",
+		Proposed:   "I think I'm confused about what you're suggesting we build",
+		RefineNote: `model's edit refused: the model removed "that", which is not a filler word`}
+	trail := dictationTrailHTML(e, true)
+	for _, want := range []string{
+		"not used, suggested by the local model:", "… what you&#39;re suggesting<", ">that</del>", ">we build<",
+		"· removed &#34;that&#34;, which is not a filler word<", "formatted as chat (terminal app)",
+	} {
+		if !strings.Contains(trail, want) {
+			t.Errorf("missing %q in %s", want, trail)
+		}
+	}
+	for _, not := range []string{"heard: “", "changed from what was heard", "model&#39;s edit refused", "I think I&#39;m confused"} {
+		if strings.Contains(trail, not) {
+			t.Errorf("%q in %s", not, trail)
+		}
+	}
+}
+
+// A refused edit that added words shows them, underlined, as not used.
+func TestSuggestionLineShowsARefusedEdit(t *testing.T) {
 	said := "Why does it read it twice, though?"
 	e := dictationEntry{Heard: said, Repaired: said, Shaped: said, Refined: said, Text: said,
 		Proposed:   "Why does it really truly actually read it twice, though?",
 		RefineNote: "model's edit refused: the model added 3 words that were not said"}
-	edit := modelEditHTML(e)
-	if !strings.Contains(edit, "refused edit (not typed):") || !strings.Contains(edit, ">really truly actually</ins>") {
-		t.Errorf("edit: %s", edit)
+	line := suggestionLineHTML(e)
+	if !strings.Contains(line, "not used, suggested by the local model:") || !strings.Contains(line, ">really truly actually</ins>") || !strings.Contains(line, "· added 3 words that were not said<") {
+		t.Errorf("line: %s", line)
+	}
+	if changeLineHTML(e) != "" {
+		t.Errorf("nothing changed in what was typed: %s", changeLineHTML(e))
 	}
 }
 
-// No model answer, or one that changed nothing, shows no edit line.
-func TestModelEditIsQuietWithoutAnEdit(t *testing.T) {
+// A refusal with nothing to show (the model answered nothing) is still said.
+func TestTrailSaysARefusalItCannotShow(t *testing.T) {
+	e := typedAsHeard("Let's meet on Wednesday.")
+	e.RefineNote = "model's edit refused: the model answered nothing"
+	if trail := dictationTrailHTML(e, true); !strings.Contains(trail, "the model answered nothing") {
+		t.Errorf("trail: %s", trail)
+	}
+}
+
+// No lines without a change: typed as heard, a model answer that differs
+// only in spacing, nothing typed.
+func TestEditLinesAreQuietWithoutAnEdit(t *testing.T) {
 	for _, e := range []dictationEntry{
 		typedAsHeard("Snap left."),
 		{Heard: "Hello there.", Shaped: "Hello there.", Refined: "Hello there.", Proposed: "Hello  there.", Text: "Hello there."},
-		{Heard: "Hello there.", Shaped: "", Proposed: "Hello."},
+		{Heard: "So.", Shaped: "", Proposed: "", Text: ""},
 	} {
-		if edit := modelEditHTML(e); edit != "" {
-			t.Errorf("%+v: %s", e, edit)
+		if line := changeLineHTML(e) + suggestionLineHTML(e); line != "" {
+			t.Errorf("%+v: %s", e, line)
 		}
 	}
 }
 
-// A small edit in a long dictation shows the words around it, not all of it.
-func TestModelEditKeepsOnlyTheWordsAroundAChange(t *testing.T) {
+// Beside removed words, a word that only changed its capital or lost a comma
+// is shown as the word it became, unmarked.
+func TestChangeLineLeavesRespelledWordsUnmarkedBesideRealChanges(t *testing.T) {
+	said := "Wait, let's think, um, about it."
+	kept := "Let's think about it"
+	line := changeLineHTML(dictationEntry{Heard: said, Repaired: said, Shaped: said, Refined: kept, Proposed: kept, Text: kept})
+	if !strings.Contains(line, ">Wait,</del>") || !strings.Contains(line, ">Let&#39;s think<") || !strings.Contains(line, ">um,</del>") || !strings.Contains(line, ">about it<") {
+		t.Errorf("line: %s", line)
+	}
+	if strings.Count(line, "<del") != 2 || strings.Contains(line, "<ins") {
+		t.Errorf("a respelled word is marked: %s", line)
+	}
+}
+
+// A model edit that only moved punctuation is still shown: "cleaned up by
+// the local model" with nothing marked would be a claim with no evidence.
+func TestChangeLineShowsAKeptPunctuationEdit(t *testing.T) {
+	e := dictationEntry{Heard: "Okay, so we ship.", Repaired: "Okay, so we ship.", Shaped: "Okay, so we ship.",
+		Refined: "Okay so we ship.", Proposed: "Okay so we ship.", Text: "Okay so we ship.", RefineNote: "cleaned up by the local model (90ms)"}
+	if line := changeLineHTML(e); !strings.Contains(line, "Okay<del") || !strings.Contains(line, ">,</del>") {
+		t.Errorf("line: %s", line)
+	}
+}
+
+// A small change in a long dictation shows the words around it, not all of it.
+func TestChangeLineKeepsOnlyTheWordsAroundAChange(t *testing.T) {
 	said := "one two three four five six seven eight um nine ten eleven twelve thirteen fourteen fifteen sixteen like seventeen eighteen nineteen twenty"
 	kept := "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty"
-	edit := modelEditHTML(dictationEntry{Shaped: said, Refined: kept, Proposed: kept})
+	line := changeLineHTML(dictationEntry{Heard: said, Repaired: said, Shaped: said, Refined: kept, Proposed: kept, Text: kept})
 	for _, want := range []string{"… six seven eight<", ">um</del>", ">nine ten eleven … fourteen fifteen sixteen<", ">like</del>", ">seventeen eighteen nineteen …<"} {
-		if !strings.Contains(edit, want) {
-			t.Errorf("missing %q in %s", want, edit)
+		if !strings.Contains(line, want) {
+			t.Errorf("missing %q in %s", want, line)
 		}
 	}
-	if strings.Contains(edit, "twelve") || strings.Contains(edit, "one two") {
-		t.Errorf("unchanged words far from a change are shown: %s", edit)
+	if strings.Contains(line, "twelve") || strings.Contains(line, "one two") {
+		t.Errorf("unchanged words far from a change are shown: %s", line)
 	}
 }
 
 // What was said is text, never markup.
-func TestModelEditEscapesWhatWasSaid(t *testing.T) {
-	e := dictationEntry{Shaped: "type <b>bold</b> um here", Refined: "type <b>bold</b> here", Proposed: "type <b>bold</b> here"}
-	if edit := modelEditHTML(e); strings.Contains(edit, "<b>") || !strings.Contains(edit, "&lt;b&gt;bold&lt;/b&gt;") {
-		t.Errorf("edit: %s", edit)
+func TestEditLinesEscapeWhatWasSaid(t *testing.T) {
+	e := dictationEntry{Heard: "type <b>bold</b> um here", Shaped: "type <b>bold</b> um here",
+		Refined: "type <b>bold</b> here", Proposed: "type <b>bold</b> here", Text: "type <b>bold</b> here"}
+	if line := changeLineHTML(e); strings.Contains(line, "<b>") || !strings.Contains(line, "&lt;b&gt;bold&lt;/b&gt;") {
+		t.Errorf("line: %s", line)
+	}
+	e = dictationEntry{Heard: "a <i>x</i> b c", Shaped: "a <i>x</i> b c", Refined: "a <i>x</i> b c", Text: "a <i>x</i> b c",
+		Proposed: "a <i>x</i> <u>new</u> words here b c", RefineNote: "model's edit refused: the model added 3 words <s>"}
+	if line := suggestionLineHTML(e); strings.Contains(line, "<i>") || strings.Contains(line, "<u>") || strings.Contains(line, "<s>") {
+		t.Errorf("line: %s", line)
 	}
 }

@@ -116,7 +116,9 @@ func acceptRefinement(original, refined string) (bool, string) {
 		if n == 0 || refineFillers[w] || stuttered(ow, w) {
 			continue
 		}
-		return false, fmt.Sprintf("the model removed %q with no correction to justify it", w)
+		// Said the way the Recent list shows it, beside the struck word:
+		// "with no correction to justify it" named the rule, not the reason.
+		return false, fmt.Sprintf("the model removed %q, which is not a filler word", w)
 	}
 	return true, ""
 }
