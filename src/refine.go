@@ -287,18 +287,20 @@ func refineModelReady() bool {
 }
 
 // refineDictation runs the refine step on shaped text. It returns the text
-// to type (the model's when accepted, else the input) and a note for the
-// record saying what happened.
-func (h *Host) refineDictation(text, profile string) (string, string) {
+// to type (the model's when accepted, else the input), a note for the
+// record saying what happened, and what the model proposed: its answer when
+// that differed from the text, whether the edit was kept or refused, so the
+// record can show the edit itself and not only a sentence about it.
+func (h *Host) refineDictation(text, profile string) (string, string, string) {
 	return h.refine(text, profile, false)
 }
 
 // refine is refineDictation, with warm set for warmRefine's load-the-model
 // call so its log line is not read as a slow dictation.
-func (h *Host) refine(text, profile string, warm bool) (string, string) {
+func (h *Host) refine(text, profile string, warm bool) (string, string, string) {
 	if why := refineSkip(text, profile); why != "" {
 		logLLMCall("refine", "", outcomeSkipped, 0, warm, refineAnswer{}, h.traceID())
-		return text, "skipped: " + why
+		return text, "skipped: " + why, ""
 	}
 	// What the text holds to clean, for the log line: a dictation's only
 	// (warm's text is fixed), never a style call's.
@@ -319,26 +321,27 @@ func (h *Host) refine(text, profile string, warm bool) (string, string) {
 	if err != nil {
 		branchkit.Logf("voice", "refine: %v", err)
 		logRefineCall(outcomeError, time.Since(started), warm, refineAnswer{}, work, h.traceID())
-		return text, "not refined: " + err.Error()
+		return text, "not refined: " + err.Error(), ""
 	}
 	var answer refineAnswer
 	if err := json.Unmarshal(resp.Body, &answer); err != nil {
 		logRefineCall(outcomeError, time.Since(started), warm, refineAnswer{}, work, h.traceID())
-		return text, "not refined: unreadable answer"
+		return text, "not refined: unreadable answer", ""
 	}
 	h.noteRefineUsed()
 	took := time.Since(started).Round(10 * time.Millisecond)
 	if strings.TrimSpace(answer.Text) == strings.TrimSpace(text) {
 		logRefineCall(outcomeUnchanged, took, warm, answer, work, h.traceID())
-		return text, fmt.Sprintf("unchanged by the model (%s)", took)
+		return text, fmt.Sprintf("unchanged by the model (%s)", took), ""
 	}
 	if ok, why := acceptRefinement(text, answer.Text); !ok {
 		branchkit.Logf("voice", "refine: answer refused: %s", why)
 		logRefineCall(outcomeRefused, took, warm, answer, work, h.traceID())
-		return text, "model's edit refused: " + why
+		return text, "model's edit refused: " + why, strings.TrimSpace(answer.Text)
 	}
 	logRefineCall(outcomeAccepted, took, warm, answer, work, h.traceID())
-	return strings.TrimSpace(answer.Text), fmt.Sprintf("cleaned up by the local model (%s)", took)
+	cleaned := strings.TrimSpace(answer.Text)
+	return cleaned, fmt.Sprintf("cleaned up by the local model (%s)", took), cleaned
 }
 
 // refineAnswer is the refine_llm stage's reply: the text, and how the model
@@ -418,7 +421,7 @@ func (h *Host) warmRefine() {
 		return
 	}
 	go func() {
-		_, _ = h.refine("warm up the model now please", profileProse, true)
+		_, _, _ = h.refine("warm up the model now please", profileProse, true)
 	}()
 }
 

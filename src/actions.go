@@ -1097,7 +1097,7 @@ func (h *Host) handlePipelineTranscript(payload branchkit.PipelineTranscriptEven
 			rec.Shaped = rec.Repaired
 			rec.Refined = rec.Shaped
 			if rec.Shaped != "" && h.refineEnabled() {
-				rec.Refined, rec.RefineNote = h.refineDictation(rec.Shaped, profileProse)
+				rec.Refined, rec.RefineNote, rec.Proposed = h.refineDictation(rec.Shaped, profileProse)
 			}
 			if rec.Refined != "" {
 				rec.Text, rec.Caret = h.fitDictationToCaret(rec.Refined)
@@ -1137,9 +1137,9 @@ func (h *Host) handlePipelineTranscript(payload branchkit.PipelineTranscriptEven
 		// A style chosen for this app rewrites; otherwise the clean-up step
 		// may delete. Never both: a style already removes what clean-up would.
 		if style := h.effectiveStyle(focusedApp); style != "" && styleModelReady() {
-			rec.Refined, rec.RefineNote = h.styleDictation(rec.Shaped, style, rec.Profile)
+			rec.Refined, rec.RefineNote, rec.Proposed = h.styleDictation(rec.Shaped, style, rec.Profile)
 		} else if h.refineEnabled() {
-			rec.Refined, rec.RefineNote = h.refineDictation(rec.Shaped, rec.Profile)
+			rec.Refined, rec.RefineNote, rec.Proposed = h.refineDictation(rec.Shaped, rec.Profile)
 		}
 		if dictationFocusMoved(focusedApp, focusedAppNow) {
 			rec.Kept, rec.Text = true, rec.Refined

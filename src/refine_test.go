@@ -200,3 +200,109 @@ func TestRefineWork(t *testing.T) {
 		})
 	}
 }
+
+func editKinds(ops []editOp) string {
+	var parts []string
+	for _, op := range ops {
+		parts = append(parts, string(op.kind)+strings.Join(op.words, " "))
+	}
+	return strings.Join(parts, "|")
+}
+
+// The word diff names what went and what came, removed before added, and
+// treats a changed comma or capital as a change.
+func TestWordDiff(t *testing.T) {
+	for _, tt := range []struct{ from, to, want string }{
+		{"Let's meet on Tuesday, no, Wednesday.", "Let's meet on Wednesday.", "=Let's meet on|-Tuesday, no,|=Wednesday."},
+		{"Why does it read it twice, though?", "Why does it actually read it twice?", "=Why does it|+actually|=read it|-twice, though?|+twice?"},
+		{"so we ship it", "we ship it", "-so|=we ship it"},
+		{"we ship it", "we ship it now", "=we ship it|+now"},
+		{"one two", "three four", "-one two|+three four"},
+		{"same words", "same words", "=same words"},
+	} {
+		if got := editKinds(wordDiff(strings.Fields(tt.from), strings.Fields(tt.to))); got != tt.want {
+			t.Errorf("%q -> %q:\n got %s\nwant %s", tt.from, tt.to, got, tt.want)
+		}
+	}
+}
+
+// Two long texts with nothing in common are shown as removed and added
+// whole, without building a table for them.
+func TestWordDiffPastItsBound(t *testing.T) {
+	a := strings.Fields(strings.Repeat("alpha ", 600))
+	b := strings.Fields(strings.Repeat("beta ", 600))
+	ops := wordDiff(a, b)
+	if len(ops) != 2 || ops[0].kind != '-' || len(ops[0].words) != 600 || ops[1].kind != '+' || len(ops[1].words) != 600 {
+		t.Errorf("got %d ops", len(ops))
+	}
+}
+
+// A kept edit shows the words the model removed, struck through, and the
+// trail does not repeat the whole sentence as "heard:" beside it.
+func TestModelEditShowsWhatAKeptEditRemoved(t *testing.T) {
+	said := "Let's meet on Tuesday, no, Wednesday."
+	e := dictationEntry{Heard: said, Repaired: said, Shaped: said,
+		Refined: "Let's meet on Wednesday.", Proposed: "Let's meet on Wednesday.", Text: "Let's meet on Wednesday.",
+		RefineNote: "cleaned up by the local model (640ms)"}
+	edit := modelEditHTML(e)
+	if !strings.Contains(edit, "model’s edit:") || !strings.Contains(edit, ">Tuesday, no,</del>") || strings.Contains(edit, "<ins") {
+		t.Errorf("edit: %s", edit)
+	}
+	if trail := dictationTrailHTML(e, true); strings.Contains(trail, "heard:") || !strings.Contains(trail, "cleaned up by the local model") {
+		t.Errorf("trail: %s", trail)
+	}
+	// A correction rule changed it too: the edit line no longer accounts for
+	// everything, so what was heard is still shown.
+	e.Heard = "Lets meet on Tuesday, no, Wednesday."
+	if trail := dictationTrailHTML(e, true); !strings.Contains(trail, "heard:") {
+		t.Errorf("trail after a correction: %s", trail)
+	}
+}
+
+// A refused edit shows what was refused, and says it was not typed.
+func TestModelEditShowsARefusedEdit(t *testing.T) {
+	said := "Why does it read it twice, though?"
+	e := dictationEntry{Heard: said, Repaired: said, Shaped: said, Refined: said, Text: said,
+		Proposed:   "Why does it really truly actually read it twice, though?",
+		RefineNote: "model's edit refused: the model added 3 words that were not said"}
+	edit := modelEditHTML(e)
+	if !strings.Contains(edit, "refused edit (not typed):") || !strings.Contains(edit, ">really truly actually</ins>") {
+		t.Errorf("edit: %s", edit)
+	}
+}
+
+// No model answer, or one that changed nothing, shows no edit line.
+func TestModelEditIsQuietWithoutAnEdit(t *testing.T) {
+	for _, e := range []dictationEntry{
+		typedAsHeard("Snap left."),
+		{Heard: "Hello there.", Shaped: "Hello there.", Refined: "Hello there.", Proposed: "Hello  there.", Text: "Hello there."},
+		{Heard: "Hello there.", Shaped: "", Proposed: "Hello."},
+	} {
+		if edit := modelEditHTML(e); edit != "" {
+			t.Errorf("%+v: %s", e, edit)
+		}
+	}
+}
+
+// A small edit in a long dictation shows the words around it, not all of it.
+func TestModelEditKeepsOnlyTheWordsAroundAChange(t *testing.T) {
+	said := "one two three four five six seven eight um nine ten eleven twelve thirteen fourteen fifteen sixteen like seventeen eighteen nineteen twenty"
+	kept := "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty"
+	edit := modelEditHTML(dictationEntry{Shaped: said, Refined: kept, Proposed: kept})
+	for _, want := range []string{"… six seven eight<", ">um</del>", ">nine ten eleven … fourteen fifteen sixteen<", ">like</del>", ">seventeen eighteen nineteen …<"} {
+		if !strings.Contains(edit, want) {
+			t.Errorf("missing %q in %s", want, edit)
+		}
+	}
+	if strings.Contains(edit, "twelve") || strings.Contains(edit, "one two") {
+		t.Errorf("unchanged words far from a change are shown: %s", edit)
+	}
+}
+
+// What was said is text, never markup.
+func TestModelEditEscapesWhatWasSaid(t *testing.T) {
+	e := dictationEntry{Shaped: "type <b>bold</b> um here", Refined: "type <b>bold</b> here", Proposed: "type <b>bold</b> here"}
+	if edit := modelEditHTML(e); strings.Contains(edit, "<b>") || !strings.Contains(edit, "&lt;b&gt;bold&lt;/b&gt;") {
+		t.Errorf("edit: %s", edit)
+	}
+}

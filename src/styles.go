@@ -548,23 +548,33 @@ func styleModelReady() bool {
 }
 
 // styleDictation rewrites shaped text in the app's style. It returns the text
-// to type and a note for the record.
-func (h *Host) styleDictation(text, style, profile string) (string, string) {
+// to type, a note for the record, and what the model proposed (as
+// refineDictation does): the rewrite when it changed the text, kept or not.
+func (h *Host) styleDictation(text, style, profile string) (string, string, string) {
 	if why := refineSkip(text, profile); why != "" {
 		logLLMCall("style", "", outcomeSkipped, 0, false, refineAnswer{}, h.traceID())
-		return text, "skipped: " + why
+		return text, "skipped: " + why, ""
 	}
-	out, _, note := h.styleText(text, style)
-	return out, note
+	out, _, note, proposed := h.styleProposal(text, style)
+	return out, note, proposed
 }
 
 // styleText asks the model for text in a style and checks the answer: the
 // rewrite, whether it was accepted, and a note saying how or why not. On
 // refusal the text comes back unchanged.
 func (h *Host) styleText(text, style string) (string, bool, string) {
+	out, ok, note, _ := h.styleProposal(text, style)
+	return out, ok, note
+}
+
+// styleProposal is styleText, and also what the model proposed: the text
+// that was typed when the rewrite was accepted and changed something, the
+// model's answer (its reasoning block removed) when the rewrite was refused,
+// and "" when there is nothing to show.
+func (h *Host) styleProposal(text, style string) (string, bool, string, string) {
 	st, ok := styleByID(style)
 	if !ok {
-		return text, false, "unknown style " + style
+		return text, false, "unknown style " + style, ""
 	}
 	started := time.Now()
 	timeout := int(styleTimeout / time.Millisecond)
@@ -577,26 +587,26 @@ func (h *Host) styleText(text, style string) (string, bool, string) {
 	if err != nil {
 		branchkit.Logf("voice", "style: %v", err)
 		logLLMCall("style", style, outcomeError, time.Since(started), false, refineAnswer{}, h.traceID())
-		return text, false, "not styled: " + err.Error()
+		return text, false, "not styled: " + err.Error(), ""
 	}
 	var answer refineAnswer
 	if err := json.Unmarshal(resp.Body, &answer); err != nil {
 		logLLMCall("style", style, outcomeError, time.Since(started), false, refineAnswer{}, h.traceID())
-		return text, false, "not styled: unreadable answer"
+		return text, false, "not styled: unreadable answer", ""
 	}
 	out, ok, why := finishStyle(text, answer.Text, style)
 	took := time.Since(started).Round(10 * time.Millisecond)
 	if !ok {
 		branchkit.Logf("voice", "style: rewrite refused: %s", why)
 		logLLMCall("style", style, outcomeRefused, took, false, answer, h.traceID())
-		return text, false, "style refused: " + why
+		return text, false, "style refused: " + why, strings.TrimSpace(thinkBlock.ReplaceAllString(answer.Text, ""))
 	}
-	outcome := outcomeAccepted
+	outcome, proposed := outcomeAccepted, out
 	if strings.TrimSpace(out) == strings.TrimSpace(text) {
-		outcome = outcomeUnchanged
+		outcome, proposed = outcomeUnchanged, ""
 	}
 	logLLMCall("style", style, outcome, took, false, answer, h.traceID())
-	return out, true, fmt.Sprintf("written as %s (%s)", styleLabel(style), took)
+	return out, true, fmt.Sprintf("written as %s (%s)", styleLabel(style), took), proposed
 }
 
 // rewriteMaxWords bounds a selection rewrite: the stage's context holds the

@@ -59,6 +59,12 @@ type dictationEntry struct {
 	// RefineNote says what the refine step did: cleaned up, unchanged,
 	// refused (and why), skipped (and why), or "" when it is switched off.
 	RefineNote string
+	// Proposed is what the model answered when that differed from Shaped,
+	// whether the edit was kept (then it equals Refined) or refused. The
+	// panel shows it as a word-by-word edit (modelEditHTML), so an edit can
+	// be judged, and a refusal shows what was refused. In memory only, like
+	// the rest of the record; never logged.
+	Proposed string
 	// Text is what was sent to the user: typed at the caret (seam
 	// included), or kept on the clipboard when focus moved. Empty when a step
 	// removed everything, which is itself worth seeing. It reached them
@@ -226,6 +232,7 @@ func (h *Host) renderDictationHistoryHTML() string {
 		b.WriteString(`</div>`)
 
 		b.WriteString(dictationTrailHTML(e, i == 0))
+		b.WriteString(modelEditHTML(e))
 
 		fmt.Fprintf(&b,
 			`<div style="display:flex;gap:8px;align-items:center;margin-top:3px">`+
@@ -355,7 +362,10 @@ func dictationTrailHTML(e dictationEntry, newest bool) string {
 	switch {
 	case heard != "" && e.Text == "":
 		notes = append(notes, "removed by a correction rule")
-	case heard != "" && heard != e.Text:
+	case heard != "" && heard != e.Text && !(heard == strings.TrimSpace(e.Shaped) && modelEditHTML(e) != ""):
+		// Not when the model's edit is the whole difference: the edit line
+		// below shows exactly which heard words went, which a second copy
+		// of the sentence leaves the reader to find.
 		notes = append(notes, "heard: “"+clip(heard, 200)+"”")
 	}
 	if e.Repaired != e.Shaped && e.Profile != "" {
@@ -443,4 +453,166 @@ func (h *Host) styleControlHTML(e dictationEntry) string {
 	}
 	b.WriteString(`</span>`)
 	return b.String()
+}
+
+// editContext is how many unchanged words are shown each side of a change in
+// the model's edit; a longer unchanged stretch is cut to an ellipsis, so a
+// two-word edit in a long dictation is two words to read, not a paragraph.
+const editContext = 3
+
+// editDiffMaxCells bounds the word-diff table. Past it (two long texts with
+// nothing in common at either end) the changed stretch is shown as removed
+// and added whole.
+const editDiffMaxCells = 250_000
+
+// editOp is one run of a word diff: words both texts have ('='), words only
+// the first has ('-'), words only the second has ('+').
+type editOp struct {
+	kind  byte
+	words []string
+}
+
+// wordDiff compares two texts word by word (whitespace-separated, exact: a
+// changed capital or comma is a change the reader should see). Between two
+// unchanged runs the removed words come first, then the added ones.
+func wordDiff(a, b []string) []editOp {
+	pre := 0
+	for pre < len(a) && pre < len(b) && a[pre] == b[pre] {
+		pre++
+	}
+	suf := 0
+	for suf < len(a)-pre && suf < len(b)-pre && a[len(a)-1-suf] == b[len(b)-1-suf] {
+		suf++
+	}
+	am, bm := a[pre:len(a)-suf], b[pre:len(b)-suf]
+
+	var ops []editOp
+	var dels, ins []string
+	flush := func() {
+		if len(dels) > 0 {
+			ops = append(ops, editOp{'-', dels})
+		}
+		if len(ins) > 0 {
+			ops = append(ops, editOp{'+', ins})
+		}
+		dels, ins = nil, nil
+	}
+	same := func(words []string) {
+		if len(words) == 0 {
+			return
+		}
+		flush()
+		if n := len(ops); n > 0 && ops[n-1].kind == '=' {
+			ops[n-1].words = append(ops[n-1].words, words...)
+			return
+		}
+		ops = append(ops, editOp{'=', append([]string(nil), words...)})
+	}
+
+	same(a[:pre])
+	if len(am)*len(bm) > editDiffMaxCells {
+		dels, ins = am, bm
+	} else {
+		// lcs[i][j] is the longest common subsequence of am[i:] and bm[j:].
+		lcs := make([][]int32, len(am)+1)
+		for i := range lcs {
+			lcs[i] = make([]int32, len(bm)+1)
+		}
+		for i := len(am) - 1; i >= 0; i-- {
+			for j := len(bm) - 1; j >= 0; j-- {
+				switch {
+				case am[i] == bm[j]:
+					lcs[i][j] = lcs[i+1][j+1] + 1
+				case lcs[i+1][j] >= lcs[i][j+1]:
+					lcs[i][j] = lcs[i+1][j]
+				default:
+					lcs[i][j] = lcs[i][j+1]
+				}
+			}
+		}
+		i, j := 0, 0
+		for i < len(am) && j < len(bm) {
+			switch {
+			case am[i] == bm[j]:
+				same(am[i : i+1])
+				i, j = i+1, j+1
+			case lcs[i+1][j] >= lcs[i][j+1]:
+				dels = append(dels, am[i])
+				i++
+			default:
+				ins = append(ins, bm[j])
+				j++
+			}
+		}
+		dels = append(dels, am[i:]...)
+		ins = append(ins, bm[j:]...)
+	}
+	flush()
+	same(a[len(a)-suf:])
+	return ops
+}
+
+// modelEditHTML shows what the local model did to one dictation, word by
+// word: the words it removed struck through, the words it added underlined,
+// with a few unchanged words around each for place. For an edit that was
+// kept this is how the typed text differs from what was said; for a refused
+// one it is the edit that was turned down, which the note above it only
+// counts ("added 3 words that were not said"). Nothing when the model did
+// not run or changed nothing.
+//
+// Struck through against underlined, not red against green: the two must
+// read apart without colour.
+func modelEditHTML(e dictationEntry) string {
+	from, to := strings.Fields(e.Shaped), strings.Fields(e.Proposed)
+	if len(from) == 0 || len(to) == 0 {
+		return ""
+	}
+	ops := wordDiff(from, to)
+	changed := false
+	for _, op := range ops {
+		if op.kind != '=' {
+			changed = true
+			break
+		}
+	}
+	if !changed {
+		return ""
+	}
+	label := "model’s edit:"
+	if strings.TrimSpace(e.Refined) != strings.TrimSpace(e.Proposed) {
+		label = "refused edit (not typed):"
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, `<div data-model-edit style="font-size:11px;line-height:1.5;margin-top:3px;`+
+		`word-wrap:break-word;user-select:text;-webkit-user-select:text">`+
+		`<span style="font-size:10px;opacity:.6">%s</span>`, html.EscapeString(label))
+	for k, op := range ops {
+		words := html.EscapeString(strings.Join(op.words, " "))
+		switch op.kind {
+		case '-':
+			fmt.Fprintf(&b, ` <del title="removed by the model" style="text-decoration:line-through;opacity:.6">%s</del>`, words)
+		case '+':
+			fmt.Fprintf(&b, ` <ins title="added by the model" style="text-decoration:underline;`+
+				`background:var(--scrim-4);border-radius:3px;padding:0 2px">%s</ins>`, words)
+		default:
+			fmt.Fprintf(&b, ` <span style="opacity:.75">%s</span>`,
+				html.EscapeString(unchangedContext(op.words, k == 0, k == len(ops)-1)))
+		}
+	}
+	b.WriteString(`</div>`)
+	return b.String()
+}
+
+// unchangedContext is an unchanged run as the edit line shows it: only the
+// words beside a change, the rest an ellipsis.
+func unchangedContext(words []string, first, last bool) string {
+	switch {
+	case first && len(words) > editContext:
+		return "… " + strings.Join(words[len(words)-editContext:], " ")
+	case last && len(words) > editContext:
+		return strings.Join(words[:editContext], " ") + " …"
+	case !first && !last && len(words) > 2*editContext+1:
+		return strings.Join(words[:editContext], " ") + " … " + strings.Join(words[len(words)-editContext:], " ")
+	}
+	return strings.Join(words, " ")
 }
