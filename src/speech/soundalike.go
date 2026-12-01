@@ -35,7 +35,10 @@ import (
 //
 // What it gives up: a stretch of words that are not English and fold to the
 // same key is rewritten even if it was said that way, and the folds are
-// English spelling habits. Every rewrite is shown in Recent dictations.
+// English spelling habits. So it only works in plain Latin letters: a taught
+// word or a transcript word with any other letter (é, Cyrillic, CJK) takes
+// no part, since the key keeps a-z alone and would fold every such word to
+// the same nothing. Every rewrite is shown in Recent dictations.
 
 // minSoundAlikeLetters is the shortest taught word the check rewrites toward.
 const minSoundAlikeLetters = 6
@@ -154,9 +157,18 @@ func tokenize(text string) []soundToken {
 	return toks
 }
 
-// usable reports whether a token can be part of a rewrite: a word, no digits.
+// usable reports whether a token can be part of a rewrite: a word, no
+// digits, and every letter a plain Latin one (see plainLatin).
 func (t soundToken) usable() bool {
-	return t.core != "" && !strings.ContainsFunc(t.core, unicode.IsDigit)
+	return t.core != "" && !strings.ContainsFunc(t.core, unicode.IsDigit) && plainLatin(t.core)
+}
+
+// plainLatin reports whether every letter of s is a-z or A-Z: the only
+// letters the sound key reads.
+func plainLatin(s string) bool {
+	return !strings.ContainsFunc(s, func(r rune) bool {
+		return unicode.IsLetter(r) && !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z')
+	})
 }
 
 // english reports whether a token is a word of English: every part of it
@@ -187,7 +199,7 @@ func soundTargets(words []string) map[string]soundTarget {
 	for _, w := range words {
 		w = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(w), "@/#"))
 		l := letters(w)
-		if len([]rune(l)) < minSoundAlikeLetters {
+		if len(l) < minSoundAlikeLetters || !plainLatin(w) {
 			continue
 		}
 		k := soundKey(w)
@@ -228,7 +240,9 @@ func RewriteSoundAlikes(text string, words []string) (string, []SoundAlike) {
 		if !tgt.plural && foldSound(heard, false) != tgt.key {
 			wrote += "s"
 		}
-		if sentenceStart(toks, i) {
+		// A sentence start keeps the capital Whisper gave it; Whisper's own
+		// capital is the evidence, so "e.g. oodanote" stays as taught.
+		if h, _ := utf8.DecodeRuneInString(heard); unicode.IsUpper(h) && sentenceStart(toks, i) {
 			r, size := utf8.DecodeRuneInString(wrote)
 			wrote = string(unicode.ToUpper(r)) + wrote[size:]
 		}
@@ -281,7 +295,8 @@ func matchAt(toks []soundToken, i int, targets map[string]soundTarget) (int, sou
 }
 
 // sentenceStart reports whether token i begins a sentence: the first word,
-// or one after a word ending in . ! or ?.
+// or one after a word ending in . ! or ?, unless that word is an
+// abbreviation with a full stop inside it ("e.g.", "i.e.").
 func sentenceStart(toks []soundToken, i int) bool {
 	if i == 0 {
 		return true
@@ -291,5 +306,5 @@ func sentenceStart(toks []soundToken, i int) bool {
 	if end == "" && prev.core == "" {
 		end = prev.lead
 	}
-	return strings.ContainsAny(end, ".!?")
+	return strings.ContainsAny(end, ".!?") && !strings.Contains(prev.core, ".")
 }

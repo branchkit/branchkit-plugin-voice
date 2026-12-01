@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/branchkit/branchkit-plugin-voice/speech"
 	branchkit "github.com/branchkit/plugin-sdk-go"
 
 	"github.com/branchkit/branchkit-plugin-voice/views"
@@ -190,7 +191,11 @@ var abbreviations = map[string]bool{
 	"p.m.": true, "a.m.": true, "e.g.": true, "i.e.": true, "etc.": true, "vs.": true, "no.": true,
 }
 
-// taughtCore reports whether a word, a possessive 's aside, is taught.
+// taughtCore reports whether a word, a possessive 's aside, is a taught one
+// that is not also an everyday English word. Taught entries can be phrases
+// ("on call"), and their ordinary words ("on") are the model's to reword;
+// the word worth holding is the one no dictionary has. A capitalised taught
+// word is held by the speaker-case check either way.
 func taughtCore(c string, taught func(string) bool) bool {
 	if taught == nil {
 		return false
@@ -198,7 +203,7 @@ func taughtCore(c string, taught func(string) bool) bool {
 	for _, p := range []string{"'s", "’s"} {
 		c = strings.TrimSuffix(c, p)
 	}
-	return taught(c)
+	return taught(c) && !speech.EnglishWord(strings.ToLower(c))
 }
 
 func styleCore(tok string) string {

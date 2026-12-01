@@ -20,6 +20,9 @@ var (
 	english     map[string]struct{}
 )
 
+// EnglishWord reports whether a lowercase word is a word of English.
+func EnglishWord(w string) bool { return englishWord(w) }
+
 // englishWord reports whether a lowercase word is a word of English. The
 // embedded list is decoded once, on first use (~120k words, a few MB).
 func englishWord(w string) bool {

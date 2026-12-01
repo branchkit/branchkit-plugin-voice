@@ -492,6 +492,11 @@ func TestStyleKeepsTaughtWords(t *testing.T) {
 	if got, ok, why := finishStyle(said, kept, styleFormal, taught); !ok || got != kept {
 		t.Errorf("a rewrite keeping the word was refused (%s): %q", why, got)
 	}
+	// The everyday words of a taught phrase ("on call") stay the model's.
+	phrase := func(w string) bool { return w == "on" || w == "call" }
+	if _, ok, why := finishStyle("put it on my calendar today", "Please add it to my calendar today.", styleFormal, phrase); !ok {
+		t.Errorf("an everyday word of a taught phrase was held: %s", why)
+	}
 	// Without the taught list, the same lowercase word is not protected:
 	// that was the gap.
 	if _, ok, _ := finishStyle(said, lost, styleFormal, nil); !ok {

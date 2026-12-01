@@ -57,6 +57,10 @@ func TestRewriteSoundAlikesKeepsSurroundings(t *testing.T) {
 		// A spelling the user taught exactly, at a sentence start: unchanged.
 		{"Oodabase works", "Oodabase works"},
 		{"GitBug issues", "Git-Bug issues"},
+		// An abbreviation's full stop is not a sentence end, and a word
+		// already spelled as taught is left alone.
+		{"tools, e.g. oodanote and Notion", "tools, e.g. oodanote and Notion"},
+		{"tools, e.g. UdaNote and Notion", "tools, e.g. oodanote and Notion"},
 	}
 	for _, c := range cases {
 		if got, _ := RewriteSoundAlikes(c.in, soundWords); got != c.want {
@@ -85,6 +89,23 @@ func TestRewriteSoundAlikesLeavesOrdinaryText(t *testing.T) {
 		if got != in || did != nil {
 			t.Errorf("%q: rewritten to %q (%+v)", in, got, did)
 		}
+	}
+}
+
+// Only plain Latin letters take part: the key reads a-z alone, so any other
+// script would fold to nothing and match everything.
+func TestRewriteSoundAlikesOtherScripts(t *testing.T) {
+	words := []string{"Владимир", "Café-Résumé", "oodanote"}
+	for _, in := range []string{"Привет, как дела?", "日本語のテキストです", "un café crème", "Ünïcödé wörds"} {
+		if got, did := RewriteSoundAlikes(in, words); got != in || did != nil {
+			t.Errorf("%q: rewritten to %q (%+v)", in, got, did)
+		}
+	}
+	if got, _ := RewriteSoundAlikes("Привет UdaNote", words); got != "Привет oodanote" {
+		t.Errorf("a Latin word beside another script: got %q", got)
+	}
+	if got := soundTargets(words); len(got) != 1 {
+		t.Errorf("non-Latin targets kept: %+v", got)
 	}
 }
 
