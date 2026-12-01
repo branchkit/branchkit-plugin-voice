@@ -163,13 +163,14 @@ var thinkBlock = regexp.MustCompile(`(?s)<think>.*?</think>`)
 
 // finishStyle turns the model's answer into the text to type: the reasoning
 // block removed, Casual's casing repaired, Email framed. The facts check runs
-// on the body, before the frame.
-func finishStyle(said, answer, style string) (string, bool, string) {
+// on the body, before the frame. taught answers whether a word is one the
+// user taught dictation; those must survive the rewrite too.
+func finishStyle(said, answer, style string, taught func(string) bool) (string, bool, string) {
 	out := strings.TrimSpace(thinkBlock.ReplaceAllString(answer, ""))
 	if style == styleCasual {
 		out = strings.TrimSuffix(restoreSaidCase(said, out), ".")
 	}
-	if ok, why := acceptStyle(said, out); !ok {
+	if ok, why := acceptStyle(said, out, taught); !ok {
 		return said, false, why
 	}
 	if style == styleCorrect {
@@ -187,6 +188,17 @@ func finishStyle(said, answer, style string) (string, bool, string) {
 var abbreviations = map[string]bool{
 	"dr.": true, "mr.": true, "mrs.": true, "ms.": true, "st.": true, "prof.": true,
 	"p.m.": true, "a.m.": true, "e.g.": true, "i.e.": true, "etc.": true, "vs.": true, "no.": true,
+}
+
+// taughtCore reports whether a word, a possessive 's aside, is taught.
+func taughtCore(c string, taught func(string) bool) bool {
+	if taught == nil {
+		return false
+	}
+	for _, p := range []string{"'s", "’s"} {
+		c = strings.TrimSuffix(c, p)
+	}
+	return taught(c)
 }
 
 func styleCore(tok string) string {
@@ -248,10 +260,13 @@ func restoreSaidCase(said, out string) string {
 var styleCueRE = regexp.MustCompile(`(?i)(?:^|[\s,.;])(?:no|wait|sorry|actually|rather)[,.;]|\bi mean\b|\bscratch that\b`)
 var digitsRE = regexp.MustCompile(`\d`)
 
-// acceptStyle is the facts check: every number and speaker-cased word said
-// after the last spoken correction cue must appear in the rewrite, and the
-// rewrite's length stays between 0.4x and 1.6x (+4 words) of what was said.
-func acceptStyle(said, out string) (bool, string) {
+// acceptStyle is the facts check: every number, speaker-cased word and word
+// the user taught dictation (taught) said after the last spoken correction
+// cue must appear in the rewrite, and the rewrite's length stays between
+// 0.4x and 1.6x (+4 words) of what was said. A taught word is checked even
+// in lower case: "oodanote" carries no capital to mark it as a name, and a
+// model that has never seen it is the likeliest to "fix" it.
+func acceptStyle(said, out string, taught func(string) bool) (bool, string) {
 	if out == "" {
 		return false, "the model answered nothing"
 	}
@@ -293,7 +308,7 @@ func acceptStyle(said, out string) (bool, string) {
 			if !strings.Contains(outDigits, d) {
 				return false, fmt.Sprintf("the rewrite lost %q", c)
 			}
-		case forms[strings.ToLower(c)] != "" && !isIContraction(c):
+		case (forms[strings.ToLower(c)] != "" || taughtCore(c, taught)) && !isIContraction(c):
 			if !containsWord(outLower, strings.ToLower(c)) {
 				return false, fmt.Sprintf("the rewrite lost %q", c)
 			}
@@ -594,7 +609,7 @@ func (h *Host) styleProposal(text, style string) (string, bool, string, string) 
 		logLLMCall("style", style, outcomeError, time.Since(started), false, refineAnswer{}, h.traceID())
 		return text, false, "not styled: unreadable answer", ""
 	}
-	out, ok, why := finishStyle(text, answer.Text, style)
+	out, ok, why := finishStyle(text, answer.Text, style, h.taughtWord())
 	took := time.Since(started).Round(10 * time.Millisecond)
 	if !ok {
 		branchkit.Logf("voice", "style: rewrite refused: %s", why)

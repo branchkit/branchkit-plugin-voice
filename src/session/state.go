@@ -429,7 +429,7 @@ func (s *State) PriorMode() string {
 // phrase-detected stop clears the speaking flag before whisper's final
 // transcript lands, so a flag check here would skip the strip on exactly the
 // speak path that needs it.
-func (s *State) PostprocessDictation(text string, isSpeak bool) string {
+func (s *State) PostprocessDictation(text string, isSpeak bool) (string, speech.RepairNote) {
 	return s.speech.Repair(text, isSpeak)
 }
 

@@ -18,9 +18,12 @@ import (
 // vocabulary was derived from correction targets alone. Nobody writes a
 // regex for "Ghostty" until they have seen it misheard several times, and
 // most people never would. A word here goes straight into the same logits
-// boost the correction targets feed (bias.go); nothing is rewritten after
-// the fact, so a plain list cannot damage a transcript the way a bad pattern
-// can.
+// boost the correction targets feed (bias.go). A word of six letters or more
+// is also what the sound-alike check (soundalike.go) rewrites toward, after
+// the fact: the boost cannot fix a coined word whose first sound Whisper
+// spells another way. That rewrite is deliberately narrow (an equal sound
+// key, and never a stretch of ordinary English words) and shown in Recent,
+// so a plain list still cannot damage a transcript the way a bad pattern can.
 
 const vocabularyCollection = "plugin.voice.dictation_vocabulary"
 

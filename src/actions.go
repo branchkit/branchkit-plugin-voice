@@ -1093,7 +1093,7 @@ func (h *Host) handlePipelineTranscript(payload branchkit.PipelineTranscriptEven
 			h.sess.ClearSpeakTranscriptPending()
 			rec := dictationEntry{Heard: payload.Text, App: focusedApp, Speak: true,
 				Confidence: payload.Confidence, WordScores: payload.WordScores}
-			rec.Repaired = h.sess.PostprocessDictation(rec.Heard, true)
+			rec.Repaired, rec.Repair = h.sess.PostprocessDictation(rec.Heard, true)
 			rec.Shaped = rec.Repaired
 			rec.Refined = rec.Shaped
 			if rec.Shaped != "" && h.refineEnabled() {
@@ -1126,7 +1126,7 @@ func (h *Host) handlePipelineTranscript(payload branchkit.PipelineTranscriptEven
 		rec := dictationEntry{Heard: payload.Text, App: focusedApp,
 			Confidence: payload.Confidence, WordScores: payload.WordScores}
 		rec.Profile, rec.ProfileFrom = h.dictationProfileWithSource(dictationProfile, focusedApp)
-		rec.Repaired = h.sess.PostprocessDictation(rec.Heard, false)
+		rec.Repaired, rec.Repair = h.sess.PostprocessDictation(rec.Heard, false)
 		rec.Shaped = applyDictationProfile(rec.Repaired, rec.Profile)
 		if rec.Shaped == "" {
 			h.recordDictation(rec)

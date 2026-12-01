@@ -94,7 +94,7 @@ func TestRepair(t *testing.T) {
 		{"all caps fixed after corrections", "HELLO THERE", false, "Hello there"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := c.Repair(tt.in, tt.speak); got != tt.want {
+			if got, _ := c.Repair(tt.in, tt.speak); got != tt.want {
 				t.Errorf("Repair(%q, %v) = %q, want %q", tt.in, tt.speak, got, tt.want)
 			}
 		})
@@ -109,14 +109,14 @@ func TestRepairSpokenPunctuation(t *testing.T) {
 	c.list = []Correction{
 		{ID: "test1", MatchPattern: "comma separated", Replacement: "comma-separated", Enabled: true},
 	}
-	if got := c.Repair("hi comma there", false); got != "hi comma there" {
+	if got, _ := c.Repair("hi comma there", false); got != "hi comma there" {
 		t.Errorf("setting off: Repair = %q, want the text unchanged", got)
 	}
 	on = true
-	if got := c.Repair("hi comma there", false); got != "hi, there" {
+	if got, _ := c.Repair("hi comma there", false); got != "hi, there" {
 		t.Errorf("setting on: Repair = %q, want %q", got, "hi, there")
 	}
-	if got := c.Repair("a comma separated list", false); got != "a comma-separated list" {
+	if got, _ := c.Repair("a comma separated list", false); got != "a comma-separated list" {
 		t.Errorf("a correction runs first: Repair = %q, want %q", got, "a comma-separated list")
 	}
 }

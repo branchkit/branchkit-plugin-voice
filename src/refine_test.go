@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/branchkit/branchkit-plugin-voice/speech"
 )
 
 // The model may delete — fillers, false starts, the abandoned half of a
@@ -284,6 +286,7 @@ func TestChangeLineShowsWhatAKeptEditRemoved(t *testing.T) {
 // rule and the chat profile, with the model having changed nothing.
 func TestChangeLineNamesEachStepThatChangedIt(t *testing.T) {
 	e := dictationEntry{Heard: "Ask Clod about the Jason file.", Repaired: "Ask Claude about the JSON file.",
+		Repair: speech.RepairNote{RulesChanged: true},
 		Shaped: "Ask Claude about the JSON file", Refined: "Ask Claude about the JSON file", Text: "Ask Claude about the JSON file",
 		Profile: "chat", ProfileFrom: "terminal", RefineNote: "unchanged by the model (140ms)"}
 	trail := dictationTrailHTML(e, true)
@@ -380,7 +383,8 @@ func TestChangeLineLeavesRespelledWordsUnmarkedBesideRealChanges(t *testing.T) {
 // A correction rule that only respelled a word is shown with the word, and
 // named: "github" to "GitHub" is a change to what was heard.
 func TestChangeLineShowsACorrectionThatOnlyRespelled(t *testing.T) {
-	e := dictationEntry{Heard: "open github.", Repaired: "open GitHub.", Shaped: "open GitHub.", Refined: "open GitHub.", Text: "open GitHub."}
+	e := dictationEntry{Heard: "open github.", Repaired: "open GitHub.", Shaped: "open GitHub.", Refined: "open GitHub.", Text: "open GitHub.",
+		Repair: speech.RepairNote{RulesChanged: true}}
 	trail := dictationTrailHTML(e, true)
 	for _, want := range []string{"changed from what was heard:", ">gith</del>", ">GitH</ins>ub.", "· your corrections<"} {
 		if !strings.Contains(trail, want) {
@@ -448,5 +452,19 @@ func TestEditLinesEscapeWhatWasSaid(t *testing.T) {
 		Proposed: "a <i>x</i> <u>new</u> words here b c", RefineNote: "model's edit refused: the model added 3 words <s>"}
 	if line := suggestionLineHTML(e); strings.Contains(line, "<i>") || strings.Contains(line, "<u>") || strings.Contains(line, "<s>") {
 		t.Errorf("line: %s", line)
+	}
+}
+
+// A sound-alike rewrite is named as itself, not as a correction rule: the
+// user wrote no rule for that spelling.
+func TestChangeLineNamesASoundAlikeRewrite(t *testing.T) {
+	e := dictationEntry{Heard: "open UdaNote.", Repaired: "open oodanote.", Shaped: "open oodanote.", Refined: "open oodanote.", Text: "open oodanote.",
+		Repair: speech.RepairNote{SoundAlikes: []speech.SoundAlike{{Heard: "UdaNote", Wrote: "oodanote"}}}}
+	trail := dictationTrailHTML(e, true)
+	if !strings.Contains(trail, "· sounded like a word you taught<") {
+		t.Errorf("missing the sound-alike cause in %s", trail)
+	}
+	if strings.Contains(trail, "your corrections") {
+		t.Errorf("a sound-alike rewrite named as a correction rule: %s", trail)
 	}
 }

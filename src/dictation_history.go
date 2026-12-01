@@ -52,6 +52,9 @@ type dictationEntry struct {
 	// hallucination filter among them), the all-caps fix, and for a speak
 	// session the stop-phrase backstop.
 	Repaired string
+	// Repair is what that step did: whether a rule changed the text, and
+	// which stretches the sound-alike check rewrote to a taught word.
+	Repair speech.RepairNote
 	// Shaped is Repaired after the dictation profile.
 	Shaped string
 	// Refined is Shaped after the refine step (refine.go): the local model's
@@ -789,13 +792,17 @@ func changeLineHTML(e dictationEntry) string {
 	ops := wordDiff(from, to)
 	words, respelled := editChanges(ops)
 	kept := modelEditKept(e)
-	corrected := strings.TrimSpace(e.Heard) != strings.TrimSpace(e.Repaired)
-	if words == 0 && (respelled == 0 || !(kept || corrected)) {
+	corrected := e.Repair.RulesChanged
+	soundAlike := len(e.Repair.SoundAlikes) > 0
+	if words == 0 && (respelled == 0 || !(kept || corrected || soundAlike)) {
 		return ""
 	}
 	var by []string
 	if corrected {
 		by = append(by, "your corrections")
+	}
+	if soundAlike {
+		by = append(by, "sounded like a word you taught")
 	}
 	if f := formattedNote(e); f != "" {
 		by = append(by, f)

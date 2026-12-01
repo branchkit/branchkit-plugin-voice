@@ -658,7 +658,7 @@ func Dictation(data DictationViewData) templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 59, "\" full><div class=\"dict-section-note\">Names, products and jargon. Dictation aims for these spellings while it listens. Fix a word in Recent and it lands here too.</div>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 59, "\" full><div class=\"dict-section-note\">Names, products and jargon. Dictation aims for these spellings while it listens, and when a word of six letters or more still comes out spelled another way that sounds the same (Udabase for oodabase), it writes yours. Recent shows each change. Fix a word in Recent and it lands here too.</div>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

@@ -135,7 +135,7 @@ templ Dictation(data DictationViewData) {
 			</div>
 		</bk-card>
 		<bk-card label="Words it should know" count={ fmt.Sprintf("%d", len(data.Words)) } full>
-			<div class="dict-section-note">Names, products and jargon. Dictation aims for these spellings while it listens. Fix a word in Recent and it lands here too.</div>
+			<div class="dict-section-note">Names, products and jargon. Dictation aims for these spellings while it listens, and when a word of six letters or more still comes out spelled another way that sounds the same (Udabase for oodabase), it writes yours. Recent shows each change. Fix a word in Recent and it lands here too.</div>
 			if len(data.Words) > 0 {
 				<ul class="dict-words">
 					for _, w := range data.Words {

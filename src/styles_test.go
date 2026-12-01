@@ -85,7 +85,7 @@ func TestFinishStyle(t *testing.T) {
 			"", false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			got, ok, why := finishStyle(tt.said, tt.answer, tt.style)
+			got, ok, why := finishStyle(tt.said, tt.answer, tt.style, nil)
 			if ok != tt.ok {
 				t.Fatalf("ok = %v (%s), want %v; got %q", ok, why, tt.ok, got)
 			}
@@ -474,5 +474,27 @@ func TestStyleWritesDoNotLoseEachOther(t *testing.T) {
 	styles, _ := last["styles"].(map[string]string)
 	if last["default"] != styleFormal || styles["com.apple.mail"] != styleNone {
 		t.Errorf("the last stored record lost a write: %v", last)
+	}
+}
+
+// A word the user taught dictation is held through a rewrite even in lower
+// case, where nothing else marks it as a name.
+func TestStyleKeepsTaughtWords(t *testing.T) {
+	taught := func(w string) bool { return w == "oodanote" }
+	said := "can you check if oodanote's sync is working again"
+	lost := "Could you check whether the note sync is working again?"
+	if _, ok, why := finishStyle(said, lost, styleFormal, taught); ok {
+		t.Errorf("a rewrite that dropped a taught word was accepted")
+	} else if !strings.Contains(why, "oodanote") {
+		t.Errorf("refusal does not name the word: %s", why)
+	}
+	kept := "Could you check whether oodanote's sync is working again?"
+	if got, ok, why := finishStyle(said, kept, styleFormal, taught); !ok || got != kept {
+		t.Errorf("a rewrite keeping the word was refused (%s): %q", why, got)
+	}
+	// Without the taught list, the same lowercase word is not protected:
+	// that was the gap.
+	if _, ok, _ := finishStyle(said, lost, styleFormal, nil); !ok {
+		t.Errorf("baseline changed: the untaught rewrite should pass the other checks")
 	}
 }

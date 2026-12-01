@@ -560,11 +560,17 @@ func (c *Corrections) HandleDictationCorrect(req *struct {
 // by deterministic, visible rules. In order: the speak-mode
 // stop-phrase backstop, the user's corrections (the hallucination filter is
 // one of them), then the all-caps fix, after corrections so a blanked
-// transcript is not re-cased, then spoken punctuation, after both so a
+// transcript is not re-cased, then the sound-alike check (soundalike.go),
+// after both so a rule the user wrote for one spelling wins and an all-caps
+// guess is judged in sentence case, then spoken punctuation, last so a
 // user's rule can still claim a phrase with a mark word in it and an
 // all-caps "COMMA" is converted. How the text should READ for its destination is
 // the shape step's (the dictation profile), not this one's.
-func (c *Corrections) Repair(text string, isSpeak bool) string {
+//
+// It returns the repaired text and what it did: the sound-alike rewrites,
+// and whether any other step changed the text.
+func (c *Corrections) Repair(text string, isSpeak bool) (string, RepairNote) {
+	in := text
 	if isSpeak {
 		text = StripSpeakPhrases(text)
 	}
@@ -572,10 +578,36 @@ func (c *Corrections) Repair(text string, isSpeak bool) string {
 	if c.AllCapsFix() {
 		text = FixAllCaps(text)
 	}
+	note := RepairNote{RulesChanged: text != in}
+	text, note.SoundAlikes = RewriteSoundAlikes(text, c.SoundAlikeWords())
 	if c.spokenPunctuation() {
-		text = SpokenPunctuation(text)
+		marked := SpokenPunctuation(text)
+		note.RulesChanged = note.RulesChanged || marked != text
+		text = marked
 	}
-	return text
+	return text, note
+}
+
+// RepairNote is what the repair step did, for the dictation's record.
+type RepairNote struct {
+	// RulesChanged: a rule changed the text (a correction, the all-caps
+	// fix, spoken punctuation, the speak-phrase strip).
+	RulesChanged bool
+	// SoundAlikes are the stretches rewritten to a word the user taught.
+	SoundAlikes []SoundAlike
+}
+
+// SoundAlikeWords are the words the sound-alike check rewrites toward: the
+// words listed under "Words it should know", so what the user sees there is
+// exactly what dictation aims for. Shipped rules' targets are policy, not
+// the user's words, and are left out with them.
+func (c *Corrections) SoundAlikeWords() []string {
+	rows := WordRows(c.Get(), c.Vocabulary())
+	out := make([]string, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, r.Word)
+	}
+	return out
 }
 
 // speakLeadingRe strips wake/start phrases from the beginning of transcription.
