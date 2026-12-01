@@ -282,3 +282,17 @@ func TestRetypeThatLandsClearsTheTypingFailure(t *testing.T) {
 		t.Errorf("trail still says not typed: %q", trail)
 	}
 }
+
+// Stellar's normalize gives del and ins a text colour equal to their
+// background, so a diff word that does not set its own colour reads as a
+// blank bar (the owner's Recent list, 2026-12-01).
+func TestEditDiffWordsSetTheirOwnColour(t *testing.T) {
+	for name, open := range map[string]string{"del": editDelOpen, "ins": editInsOpen} {
+		if !strings.Contains(open, "color:inherit") {
+			t.Errorf("%s does not set its text colour: %s", name, open)
+		}
+		if !strings.Contains(open, "background:") {
+			t.Errorf("%s does not set its background: %s", name, open)
+		}
+	}
+}

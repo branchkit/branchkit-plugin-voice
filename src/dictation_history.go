@@ -678,10 +678,12 @@ func editChanges(ops []editOp) (words, respelled int) {
 }
 
 // Removed against added must read apart without colour: struck through
-// against underlined.
+// against underlined. Each sets its own colour and background: Stellar's
+// normalize paints del and ins in their background colour (a redaction
+// look), which drew every removed word as a blank bar.
 const (
-	editDelOpen = `<del title="removed" style="text-decoration:line-through;opacity:.6">`
-	editInsOpen = `<ins title="added" style="text-decoration:underline;background:var(--scrim-4);border-radius:3px;padding:0 2px">`
+	editDelOpen = `<del title="removed" style="color:inherit;background:none;text-decoration:line-through;opacity:.6">`
+	editInsOpen = `<ins title="added" style="color:inherit;text-decoration:underline;background:var(--scrim-4);border-radius:3px;padding:0 2px">`
 )
 
 // editDiffHTML draws a diff in place: removed words struck through, added
