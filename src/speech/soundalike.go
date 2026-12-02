@@ -220,14 +220,26 @@ func RewriteSoundAlikes(text string, words []string) (string, []SoundAlike) {
 	if len(targets) == 0 || strings.TrimSpace(text) == "" {
 		return text, nil
 	}
+	// A stretch spelled exactly as any taught word is that word: a rule's
+	// output ("GitBug") or a second spelling that shares a key with another
+	// ("Git-Bug") is never rewritten into its neighbour. Exactly, capitals
+	// included: Whisper's "OODANote" is still a guess at "oodanote".
+	taught := map[string]bool{}
+	for _, w := range words {
+		taught[strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(w), "@/#"))] = true
+	}
 	toks := tokenize(text)
 	var b strings.Builder
 	var done []SoundAlike
 	copied := 0
 	for i := 0; i < len(toks); {
-		n, tgt := matchAt(toks, i, targets)
+		n, tgt := matchAt(toks, i, targets, taught)
 		if n == 0 {
 			i++
+			continue
+		}
+		if tgt.word == "" { // already a taught spelling
+			i += n
 			continue
 		}
 		first, last := toks[i], toks[i+n-1]
@@ -241,8 +253,10 @@ func RewriteSoundAlikes(text string, words []string) (string, []SoundAlike) {
 			wrote += "s"
 		}
 		// A sentence start keeps the capital Whisper gave it; Whisper's own
-		// capital is the evidence, so "e.g. oodanote" stays as taught.
-		if h, _ := utf8.DecodeRuneInString(heard); unicode.IsUpper(h) && sentenceStart(toks, i) {
+		// capital is the evidence, so "e.g. oodanote" stays as taught. A word
+		// with capitals of its own ("iRobot") is written exactly as taught.
+		if h, _ := utf8.DecodeRuneInString(heard); unicode.IsUpper(h) && sentenceStart(toks, i) &&
+			!strings.ContainsFunc(tgt.word, unicode.IsUpper) {
 			r, size := utf8.DecodeRuneInString(wrote)
 			wrote = string(unicode.ToUpper(r)) + wrote[size:]
 		}
@@ -263,7 +277,7 @@ func RewriteSoundAlikes(text string, words []string) (string, []SoundAlike) {
 
 // matchAt finds the longest stretch starting at token i that is a rewrite:
 // its length and target, or 0.
-func matchAt(toks []soundToken, i int, targets map[string]soundTarget) (int, soundTarget) {
+func matchAt(toks []soundToken, i int, targets map[string]soundTarget, taught map[string]bool) (int, soundTarget) {
 	for n := maxSoundAlikeSpan; n >= 1; n-- {
 		if i+n > len(toks) {
 			continue
@@ -286,6 +300,13 @@ func matchAt(toks []soundToken, i int, targets map[string]soundTarget) (int, sou
 		}
 		if !ok || !foreign {
 			continue
+		}
+		spelled := make([]string, len(span))
+		for k, t := range span {
+			spelled[k] = t.core
+		}
+		if taught[strings.Join(spelled, " ")] {
+			return n, soundTarget{}
 		}
 		if tgt, hit := targets[soundKey(joined.String())]; hit {
 			return n, tgt

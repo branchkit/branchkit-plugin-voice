@@ -598,14 +598,30 @@ type RepairNote struct {
 }
 
 // SoundAlikeWords are the words the sound-alike check rewrites toward: the
-// words listed under "Words it should know", so what the user sees there is
-// exactly what dictation aims for. Shipped rules' targets are policy, not
-// the user's words, and are left out with them.
+// words listed under "Words it should know" first, so what the user sees
+// there is what dictation aims for, then every spelling the user's own rules
+// write, which that list folds into one row per word regardless of case
+// ("ghostty" listed, a rule writing "Ghostty"). The check never rewrites a
+// stretch already spelled as one of these, so a rule's output stands.
+// Shipped rules' targets are policy, not the user's words, and are left out.
 func (c *Corrections) SoundAlikeWords() []string {
-	rows := WordRows(c.Get(), c.Vocabulary())
+	corr := c.Get()
+	rows := WordRows(corr, c.Vocabulary())
+	seen := map[string]bool{}
 	out := make([]string, 0, len(rows))
+	add := func(w string) {
+		if w = strings.TrimSpace(w); w != "" && !seen[w] {
+			seen[w] = true
+			out = append(out, w)
+		}
+	}
 	for _, r := range rows {
-		out = append(out, r.Word)
+		add(r.Word)
+	}
+	for _, r := range corr {
+		if r.Enabled && classifySource(r) != SourceSeeded {
+			add(r.Replacement)
+		}
 	}
 	return out
 }

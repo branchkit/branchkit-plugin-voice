@@ -109,6 +109,26 @@ func TestRewriteSoundAlikesOtherScripts(t *testing.T) {
 	}
 }
 
+// A spelling that is itself taught is never rewritten into another taught
+// spelling with the same key, whatever its case: a fix-a-word rule's output
+// stands.
+func TestRewriteSoundAlikesKeepsTaughtSpellings(t *testing.T) {
+	// As SoundAlikeWords gives them: the list's "ghostty", then the
+	// "Ghostty" a fix-a-word rule writes, which the list folds into it.
+	words := []string{"Git-Bug", "GitBug", "ghostty", "Ghostty", "iRobot"}
+	for in, want := range map[string]string{
+		"file a GitBug issue":      "file a GitBug issue",
+		"file a Git-Bug issue":     "file a Git-Bug issue",
+		"open Ghostty now":         "open Ghostty now",
+		"open Ghosty now":          "open ghostty now",
+		"Irobot vacuums are loud.": "iRobot vacuums are loud.",
+	} {
+		if got, _ := RewriteSoundAlikes(in, words); got != want {
+			t.Errorf("%q: got %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestRewriteSoundAlikesNoWords(t *testing.T) {
 	if got, did := RewriteSoundAlikes("UdaNote", nil); got != "UdaNote" || did != nil {
 		t.Errorf("got %q %+v", got, did)
@@ -139,5 +159,24 @@ func TestSoundTargetsFirstListedWins(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v", got)
+	}
+}
+
+// The list's spellings come first, then every spelling the user's rules
+// write; shipped rules' targets are not the user's words.
+func TestSoundAlikeWords(t *testing.T) {
+	c := &Corrections{
+		vocab: []string{"ghostty", "oodanote"},
+		list: []Correction{
+			{Enabled: true, MatchPattern: `(?i)\bghosty\b`, IsRegex: true, Replacement: "Ghostty", Source: SourceUser},
+			{Enabled: true, MatchPattern: `(?i)\bUDABASE\b`, IsRegex: true, Replacement: "oodabase", Source: SourceUser},
+			{Enabled: false, MatchPattern: "x", Replacement: "Disabled", Source: SourceUser},
+		},
+	}
+	c.list = append(c.list, DefaultCorrections()...)
+	got := c.SoundAlikeWords()
+	want := []string{"ghostty", "oodanote", "oodabase", "Ghostty"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }
