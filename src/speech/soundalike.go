@@ -305,8 +305,9 @@ func matchAt(toks []soundToken, i int, targets map[string]soundTarget, taught ma
 		for k, t := range span {
 			spelled[k] = t.core
 		}
-		if taught[strings.Join(spelled, " ")] {
-			return n, soundTarget{}
+		as := strings.Join(spelled, " ")
+		if taught[as] || taught[strings.TrimSuffix(as, "s")] {
+			return n, soundTarget{} // a taught spelling, or its plural
 		}
 		if tgt, hit := targets[soundKey(joined.String())]; hit {
 			return n, tgt

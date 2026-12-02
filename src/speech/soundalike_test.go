@@ -118,6 +118,7 @@ func TestRewriteSoundAlikesKeepsTaughtSpellings(t *testing.T) {
 	words := []string{"Git-Bug", "GitBug", "ghostty", "Ghostty", "iRobot"}
 	for in, want := range map[string]string{
 		"file a GitBug issue":      "file a GitBug issue",
+		"file two GitBugs":         "file two GitBugs",
 		"file a Git-Bug issue":     "file a Git-Bug issue",
 		"open Ghostty now":         "open Ghostty now",
 		"open Ghosty now":          "open ghostty now",
