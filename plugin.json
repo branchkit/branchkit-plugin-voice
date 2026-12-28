@@ -19,7 +19,8 @@
       "stage.gpu",
       "text.caret",
       "text.selection",
-      "recognition.bias"
+      "recognition.bias",
+      "commands.manage"
     ],
     "optional_privileges": ["calibration"],
     "interrupts": true,
