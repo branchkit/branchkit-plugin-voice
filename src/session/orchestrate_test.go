@@ -5,6 +5,7 @@ import (
 	"github.com/branchkit/branchkit-plugin-voice/hud"
 	"github.com/branchkit/branchkit-plugin-voice/speech"
 	"github.com/branchkit/plugin-sdk-go"
+	"slices"
 	"sync"
 	"testing"
 )
@@ -150,12 +151,12 @@ func TestFindPluginModeTag(t *testing.T) {
 		name       string
 		scopedTags []string
 		setTags    []string
-		want       *string
+		want       []string
 	}{
 		{
 			name:    "sets scoped plugin.wm tag",
 			setTags: []string{"plugin.wm.resize_mode"},
-			want:    strPtr("plugin.wm.resize_mode"),
+			want:    []string{"plugin.wm.resize_mode"},
 		},
 		{
 			name:    "ignores non-scoped plugin tag (ambient status flag)",
@@ -165,7 +166,7 @@ func TestFindPluginModeTag(t *testing.T) {
 		{
 			name:       "scoped tag triggers mode (already in mode)",
 			scopedTags: []string{"plugin.wm.resize_mode"},
-			want:       strPtr("plugin.wm.resize_mode"),
+			want:       []string{"plugin.wm.resize_mode"},
 		},
 		{
 			name:       "ignores plugin.voice scoped tags",
@@ -191,18 +192,19 @@ func TestFindPluginModeTag(t *testing.T) {
 			name:       "setTags wins over scopedTags (new mode entry takes priority)",
 			scopedTags: []string{"plugin.wm.resize_mode"},
 			setTags:    []string{"plugin.browser.hints.pair.bake"},
-			want:       strPtr("plugin.browser.hints.pair.bake"),
+			want:       []string{"plugin.browser.hints.pair.bake", "plugin.wm.resize_mode"},
+		},
+		{
+			name:       "active modes come sorted, whatever order they were reported in",
+			scopedTags: []string{"plugin.wm.tiled", "plugin.wm.resize_mode"},
+			want:       []string{"plugin.wm.resize_mode", "plugin.wm.tiled"},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := findPluginModeTag(tt.scopedTags, tt.setTags, scopedPrefixes)
-			if tt.want == nil && got != nil {
-				t.Errorf("want nil, got %q", *got)
-			} else if tt.want != nil && got == nil {
-				t.Errorf("want %q, got nil", *tt.want)
-			} else if tt.want != nil && *got != *tt.want {
-				t.Errorf("want %q, got %q", *tt.want, *got)
+			got := findPluginModeTags(tt.scopedTags, tt.setTags, scopedPrefixes)
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("want %v, got %v", tt.want, got)
 			}
 		})
 	}
@@ -587,8 +589,8 @@ func TestMatchWordsDetectsPluginModeTag(t *testing.T) {
 	})
 
 	result := s.matchWords([]string{"resize"})
-	if result.pluginModeTag == nil || *result.pluginModeTag != "plugin.wm.resize_mode" {
-		t.Errorf("expected pluginModeTag=plugin.wm.resize_mode, got %v", result.pluginModeTag)
+	if !slices.Equal(result.pluginModeTags, []string{"plugin.wm.resize_mode"}) {
+		t.Errorf("expected pluginModeTags=[plugin.wm.resize_mode], got %v", result.pluginModeTags)
 	}
 }
 
@@ -661,12 +663,49 @@ func TestDecideDiscoveryLeavesSelectListsToThePlatform(t *testing.T) {
 	}
 }
 
+// choicesOnlyFor answers a completions resolve with one choice under tag and
+// with no match under any other, as the matcher does for a tag no command
+// requires.
+func choicesOnlyFor(tag string) func([]string, *string, []string) *resolveResponse {
+	return func(_ []string, requireTag *string, _ []string) *resolveResponse {
+		if requireTag == nil || *requireTag != tag {
+			return &resolveResponse{}
+		}
+		return &resolveResponse{HasCompletions: true, Items: []discoverItem{{ID: "wider", Title: "wider"}}}
+	}
+}
+
+// A scoped tag no command requires is a plugin's state, not a mode: a match
+// under it is a plain match, never "No matching commands".
+func TestDecideDiscoveryTagWithNoChoicesIsAPlainMatch(t *testing.T) {
+	s := newTestState()
+	s.stubRPC(rpcStubs{})
+	s.callResolveFn = choicesOnlyFor("plugin.wm.resize_mode")
+	result := matchResult{matched: true, pluginModeTags: []string{"plugin.tiling.tiled"}}
+
+	if d := s.decideDiscovery(result, false, true, "command_hold"); d.isOpen || d.mutation != nil {
+		t.Fatalf("closed Discovery should stay closed, got %+v", d)
+	}
+	d := s.decideDiscovery(result, true, true, "command_hold")
+	if d.isOpen || d.mutation == nil || d.mutation.Open == nil || *d.mutation.Open {
+		t.Fatalf("open Discovery should close, got %+v", d)
+	}
+
+	// The state tag comes first and must not hide the real mode's choices.
+	result.pluginModeTags = []string{"plugin.tiling.tiled", "plugin.wm.resize_mode"}
+	d = s.decideDiscovery(result, false, true, "command_hold")
+	if !d.isOpen || d.mutation == nil || len(d.mutation.Sections) == 0 {
+		t.Fatalf("resize mode's choices should open, got %+v", d)
+	}
+}
+
 func TestDecideDiscoveryMatchedWithPluginModeTag(t *testing.T) {
 	s := newTestState()
 	s.stubRPC(rpcStubs{})
+	s.callResolveFn = choicesOnlyFor("plugin.wm.resize_mode")
 
 	modeTag := "plugin.wm.resize_mode"
-	result := matchResult{matched: true, pluginModeTag: &modeTag}
+	result := matchResult{matched: true, pluginModeTags: []string{modeTag}}
 	// Hold-to-talk terminates on key release; no countdown safety net needed.
 	d := s.decideDiscovery(result, false, true, "command_hold")
 
@@ -684,9 +723,10 @@ func TestDecideDiscoveryMatchedWithPluginModeTag(t *testing.T) {
 func TestDecideDiscoveryMatchedWithPluginModeTagContinuous(t *testing.T) {
 	s := newTestState()
 	s.stubRPC(rpcStubs{})
+	s.callResolveFn = choicesOnlyFor("plugin.wm.resize_mode")
 
 	modeTag := "plugin.wm.resize_mode"
-	result := matchResult{matched: true, pluginModeTag: &modeTag}
+	result := matchResult{matched: true, pluginModeTags: []string{modeTag}}
 	// Continuous awake has no natural terminator; countdown is the safety net.
 	d := s.decideDiscovery(result, false, true, "continuous_awake")
 
@@ -1168,7 +1208,7 @@ func TestDecideDiscoveryNeverProducesControlMessages(t *testing.T) {
 		{"plain match closes discovery", matchResult{matched: true}, true, true},
 		{"plain match noop when closed", matchResult{matched: true}, false, true},
 		{"scoped tag opens discovery", matchResult{matched: true, newScopedTag: strPtr("plugin.browser.hints.go")}, false, true},
-		{"plugin mode opens discovery", matchResult{matched: true, pluginModeTag: strPtr("plugin.wm.resize_mode")}, false, true},
+		{"plugin mode opens discovery", matchResult{matched: true, pluginModeTags: []string{"plugin.wm.resize_mode"}}, false, true},
 		{"partial opens discovery", matchResult{partial: true, partialWords: []string{"snap"}}, false, true},
 		{"partial updates discovery", matchResult{partial: true, partialWords: []string{"snap"}}, true, true},
 		{"no match closes discovery", matchResult{}, true, true},
@@ -1524,7 +1564,7 @@ func TestOrchestrateOverInAPluginModeReachesTheMatcherAndIsNotACommand(t *testin
 func TestDecideDiscoveryEscapeClosesAndNeverReopens(t *testing.T) {
 	s := newTestState()
 	mode := "plugin.placement.snap_mode"
-	result := matchResult{matched: true, escaped: true, pluginModeTag: &mode}
+	result := matchResult{matched: true, escaped: true, pluginModeTags: []string{mode}}
 	d := s.decideDiscovery(result, true, true, "continuous_awake")
 	if d.isOpen || d.mutation == nil || d.mutation.Open == nil || *d.mutation.Open {
 		t.Errorf("open panel must close on escape, got %+v", d)

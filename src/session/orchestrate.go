@@ -3,6 +3,7 @@ package session
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -737,9 +738,11 @@ type matchResult struct {
 
 	// Discovery hints — matchWords doesn't decide discovery state, but it
 	// produces the data decideDiscovery needs.
-	newScopedTag  *string // non-nil if the match sets a scoped tag
-	pluginModeTag *string // non-nil if the match requires/sets a plugin mode tag
-	escaped       bool    // the platform's escape ran: the mode is gone, whatever scoped_tags said
+	newScopedTag *string // non-nil if the match sets a scoped tag
+	// pluginModeTags are the plugin mode tags the match set or ran under, in
+	// the order Discovery should try them.
+	pluginModeTags []string
+	escaped        bool // the platform's escape ran: the mode is gone, whatever scoped_tags said
 
 	// Partial match state
 	partial           bool             // words are a prefix of a longer command
@@ -892,7 +895,7 @@ func (s *State) matchWords(words []string) matchResult {
 		// matched. After the escape those tags are gone — reading them as
 		// "still in a mode" rebuilt the six choices right after "over".
 		if !result.escaped {
-			result.pluginModeTag = findPluginModeTag(resp.ScopedTags, setTags, scopedPrefixes)
+			result.pluginModeTags = findPluginModeTags(resp.ScopedTags, setTags, scopedPrefixes)
 		}
 	}
 
@@ -951,28 +954,31 @@ func (s *State) matchWords(words []string) matchResult {
 	return result
 }
 
-// findPluginModeTag returns the first scoped non-voice plugin tag from
-// setTags (newly entered mode) or scopedTags (existing mode). A tag must
+// findPluginModeTags returns the scoped non-voice plugin tags: those from
+// setTags (newly entered modes) first, then the ones already active, sorted,
+// because the platform reports scopedTags in no fixed order. A tag must
 // be both `plugin.<non-voice>.*` AND in a scoped namespace to qualify as
 // a "mode" — ambient status flags like `plugin.browser.hints` are
 // non-scoped and shouldn't trigger Discovery's mode-narrowing path.
-func findPluginModeTag(scopedTags, setTags, scopedPrefixes []string) *string {
+func findPluginModeTags(scopedTags, setTags, scopedPrefixes []string) []string {
 	isModeCandidate := func(t string) bool {
 		return strings.HasPrefix(t, "plugin.") &&
 			!strings.HasPrefix(t, "plugin.voice.") &&
 			isScopedTag(t, scopedPrefixes)
 	}
-	for i, t := range setTags {
-		if isModeCandidate(t) {
-			return &setTags[i]
+	var entered, active []string
+	for _, t := range setTags {
+		if isModeCandidate(t) && !slices.Contains(entered, t) {
+			entered = append(entered, t)
 		}
 	}
-	for i, t := range scopedTags {
-		if isModeCandidate(t) {
-			return &scopedTags[i]
+	for _, t := range scopedTags {
+		if isModeCandidate(t) && !slices.Contains(entered, t) && !slices.Contains(active, t) {
+			active = append(active, t)
 		}
 	}
-	return nil
+	slices.Sort(active)
+	return append(entered, active...)
 }
 
 // ---------------------------------------------------------------------------
@@ -1041,10 +1047,17 @@ func (s *State) decideDiscovery(result matchResult, isDiscoveryOpen bool, hasWor
 			}
 			return discoveryDecision{mutation: d, isOpen: true}
 		}
-		if result.pluginModeTag != nil {
-			branchkit.Logf("voice", "orchestrate: mode tag detected: %s", *result.pluginModeTag)
-			comp := s.fetchModeCompletions(result.pluginModeTag)
-			d := s.buildDiscoveryFromCompletions(comp, result.pluginModeTag, needsCountdown)
+		// A scoped tag can also be a plugin's state that no command requires
+		// (tiling's "a window is tiled"). It has nothing to list, and opening
+		// Discovery on it said "No matching commands" after a command that
+		// ran. So: the first tag with choices, else a plain match.
+		for _, tag := range result.pluginModeTags {
+			comp := s.fetchModeCompletions(&tag)
+			if comp == nil || len(comp.Items) == 0 {
+				continue
+			}
+			branchkit.Logf("voice", "orchestrate: mode tag detected: %s", tag)
+			d := s.buildDiscoveryFromCompletions(comp, &tag, needsCountdown)
 			if !isVoiceEngaged {
 				d.Footer = strPtr("Say \"over\" to exit")
 			}
