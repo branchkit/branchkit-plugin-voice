@@ -13,6 +13,50 @@
 /// measured against.
 const EVEN_ODDS_LN: f32 = -std::f32::consts::LN_2;
 
+/// The stage's input rate.
+const RATE: usize = 16_000;
+/// The least audio worth decoding: 0.1 s, the macOS stage's floor. A shorter
+/// clip is a tapped key, with no word in it.
+pub const MIN_SAMPLES: usize = RATE / 10;
+/// What a shorter clip is padded to. whisper.cpp decodes a window only while
+/// more than 1.0 s of audio lies past its start, so a clip of 1.0 s or less
+/// comes back with no text; 1.1 s is clear of that.
+const PADDED_SAMPLES: usize = RATE * 11 / 10;
+
+/// Ends a short clip with silence so whisper.cpp decodes it. Longer audio is
+/// unchanged.
+pub fn pad_short(pcm: &[f32]) -> std::borrow::Cow<'_, [f32]> {
+    if pcm.len() >= PADDED_SAMPLES {
+        return pcm.into();
+    }
+    let mut padded = pcm.to_vec();
+    padded.resize(PADDED_SAMPLES, 0.0);
+    padded.into()
+}
+
+/// The log line for a transcription that came back empty, `None` for one that
+/// did not: (whether the audio was too short to decode, the message). An empty
+/// result types nothing, so the log says which kind it was.
+pub fn empty_transcript_diagnostic(text: &str, samples: usize) -> Option<(bool, String)> {
+    if !text.is_empty() {
+        return None;
+    }
+    let secs = samples as f32 / RATE as f32;
+    Some(if samples < MIN_SAMPLES {
+        (
+            true,
+            format!(
+                "empty transcript: {secs:.2} s of audio is under the 0.10 s floor, not transcribed"
+            ),
+        )
+    } else {
+        (
+            false,
+            format!("empty transcript: the model heard no words in {secs:.2} s of audio"),
+        )
+    })
+}
+
 /// One decoded token: its text as the tokenizer renders it (a leading space
 /// marks a word start) and the log-probability of choosing it.
 #[derive(Debug, Clone, PartialEq)]
@@ -159,5 +203,27 @@ mod tests {
         // Before any audio: nothing is kept.
         assert_eq!(samples_before_cutoff(&marks, 960, Some(50)), 0);
         assert_eq!(samples_before_cutoff(&marks, 960, Some(10_000)), 960);
+    }
+
+    #[test]
+    fn a_short_clip_is_padded_with_silence_past_whispers_one_second_floor() {
+        for n in [MIN_SAMPLES, RATE / 2, RATE] {
+            let clip = vec![0.5; n];
+            let padded = pad_short(&clip);
+            assert!(padded.len() > RATE, "{n} samples: {}", padded.len());
+            assert_eq!(&padded[..n], &clip[..]);
+            assert!(padded[n..].iter().all(|&s| s == 0.0));
+        }
+        let long = vec![0.5; RATE * 2];
+        assert_eq!(pad_short(&long).len(), long.len());
+    }
+
+    #[test]
+    fn an_empty_transcript_says_whether_the_audio_was_decoded() {
+        assert_eq!(empty_transcript_diagnostic("Yes.", 100), None);
+        let (short, line) = empty_transcript_diagnostic("", MIN_SAMPLES - 1).unwrap();
+        assert!(short && line.contains("not transcribed"), "{line}");
+        let (short, line) = empty_transcript_diagnostic("", RATE / 2).unwrap();
+        assert!(!short && line.contains("no words in 0.50 s"), "{line}");
     }
 }

@@ -258,6 +258,11 @@ impl Whisper {
             self.args.threads,
             bias,
         )?;
+        match scoring::empty_transcript_diagnostic(&text, pcm_f32.len()) {
+            Some((true, line)) => stage_log::warn(&line),
+            Some((false, line)) => stage_log::info(&line),
+            None => {}
+        }
         let word_scores = scoring::word_scores(&tokens, &text);
         let confidence = scoring::confidence(&tokens, word_scores.as_deref());
 
@@ -274,8 +279,8 @@ impl Whisper {
 }
 
 /// One dictation decode, live or probed, so a probe decodes exactly as the
-/// live stage does: greedy, the given language and threads, the vocabulary
-/// boost when there is one. Returns the segments' text joined with a space
+/// live stage does: greedy, the given language and threads, a short clip padded
+/// (`scoring::pad_short`), the vocabulary boost when there is one. Returns the segments' text joined with a space
 /// (as on macOS) and every text token with its probability, for the word
 /// scores.
 fn decode(
@@ -285,6 +290,11 @@ fn decode(
     threads: i32,
     bias: Option<&Bias>,
 ) -> Result<(String, Vec<ScoredToken>)> {
+    // Too short to hold a word; whisper-rs also refuses an empty clip, and that
+    // error would end the stage.
+    if pcm_f32.len() < scoring::MIN_SAMPLES {
+        return Ok((String::new(), Vec::new()));
+    }
     let mut state = ctx
         .create_state()
         .map_err(|e| format!("whisper state: {e}"))?;
@@ -306,7 +316,7 @@ fn decode(
     }
 
     state
-        .full(params, pcm_f32)
+        .full(params, &scoring::pad_short(pcm_f32))
         .map_err(|e| format!("whisper inference: {e}"))?;
 
     let n_segments = state
