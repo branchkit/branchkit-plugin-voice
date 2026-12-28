@@ -21,7 +21,7 @@ func renderModelStatus(t *testing.T, ready bool, dl ModelDownloadView, ref strin
 func TestDownloadButtonIsBusyWhileItsRequestRuns(t *testing.T) {
 	a := renderModelStatus(t, false, ModelDownloadView{}, "voice/qwen3-4b")
 	b := renderModelStatus(t, false, ModelDownloadView{}, "voice/qwen2.5-1.5b-instruct")
-	for _, want := range []string{`data-indicator:busyvoiceqwen34b`, `data-attr:aria-busy="$busyvoiceqwen34b"`} {
+	for _, want := range []string{`data-indicator:busyvoiceqwen34b`, `data-attr:aria-busy="$busyvoiceqwen34b ? &#39;true&#39; : &#39;false&#39;"`} {
 		if !strings.Contains(a, want) {
 			t.Errorf("want %s on the button:\n%s", want, a)
 		}

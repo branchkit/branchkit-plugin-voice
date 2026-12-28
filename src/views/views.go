@@ -1227,6 +1227,8 @@ func addStyleStart(def string) string {
 // busyAttrs marks a button busy (the platform's aria-busy look: a spinner,
 // clicks ignored) for as long as its request is in flight. The signal is
 // named for the ref, so one Download button spinning never spins the other.
+// The value is spelled out: Datastar writes a bare true as an empty attribute,
+// which is not aria-busy="true".
 func busyAttrs(ref string) templ.Attributes {
 	var b strings.Builder
 	b.WriteString("busy")
@@ -1236,7 +1238,7 @@ func busyAttrs(ref string) templ.Attributes {
 		}
 	}
 	sig := b.String()
-	return templ.Attributes{"data-indicator:" + sig: true, "data-attr:aria-busy": "$" + sig}
+	return templ.Attributes{"data-indicator:" + sig: true, "data-attr:aria-busy": "$" + sig + " ? 'true' : 'false'"}
 }
 
 // --- Models tab ---
